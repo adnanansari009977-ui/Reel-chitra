@@ -1,0 +1,8 @@
+{
+  "name": "ReelChitra",
+  "description": "Indian Social Media Creator Assistant for extracting cover photos, thumbnail hooks, Hindi/Hinglish/English captions, and trending hashtags from videos.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
