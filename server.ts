@@ -2,43 +2,50 @@ import 'dotenv/config';
 import express, { NextFunction, Request, Response } from 'express';
 import path from 'path';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { ensureAutoCaptions } from './src/utils/autoCaptionsFallback';
 
 const PORT = 3000;
 const MAX_KEYFRAMES = 4;
 const MAX_FRAME_BASE64_CHARS = 2 * 1024 * 1024; // ~1.5 MB decoded image max per frame
+const MAX_AUDIO_BASE64_CHARS = 4.5 * 1024 * 1024; // ~3.3 MB mono WAV max
+const ALLOWED_AUDIO_MIMES = new Set(['audio/wav', 'audio/mp3', 'audio/mpeg', 'audio/webm', 'audio/ogg']);
 
 const MODEL_FALLBACK_CHAIN: Array<{
   model: string;
   thinkingLevel?: ThinkingLevel;
 }> = [
+  { model: 'gemini-3.1-flash-lite' },
   { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW },
-  { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL },
 ];
+
+const modelCooldownUntil = new Map<string, number>();
 
 const ALLOWED_NICHES = new Set([
   'Auto Detect',
   'Vlog / Lifestyle',
   'Comedy / Skit',
-  'Fitness / Gym',
-  'Travel / Aesthetic',
   'Shayari / Motivation',
+  'Story / Facts',
 ]);
 
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 const CREATOR_SYSTEM_INSTRUCTION = `You are an expert Indian Social Media Creator Assistant for ReelChitra (a ₹49/month Video-to-Photo & Caption App).
-You will receive 4 evenly spaced keyframe images extracted from a user's video along with their timestamps, total video duration, and selected Content Vibe.
-Analyze the visuals, expressions, lighting, setting, and implied mood carefully, and generate output strictly in clean JSON format for Indian youth creators.
+You will receive 4 evenly spaced keyframe images extracted from a user's video along with their timestamps, total video duration, selected Content Vibe, and (when present) the spoken audio track from the video.
+Analyze both the visuals and the spoken audio carefully, and generate output strictly in clean JSON format for Indian youth creators.
 
 Provide the following:
 1. "best_photo_moments": Exactly 4 cover photo moments corresponding to the 4 provided frame timestamps (use the exact timestamps provided). For each frame, give a crisp visual reason explaining why it works as a cover photo/thumbnail and what is happening in that frame.
 2. "thumbnail_text_hooks": Exactly 5 short, punchy 2-4 word texts in Hindi or Hinglish to overlay on the cover photo (e.g., "End Miss Mat Karna 😱", "Asli Sach 🔥").
-3. "captions": Exactly 12 viral captions split cleanly into 3 language styles:
+3. "auto_captions": REQUIRED non-empty array of sequential timed subtitle lines ("start_time", "end_time", "text") spanning the video.
+   - CRITICAL SPEECH RULE: If spoken audio is provided and contains intelligible speech, transcribe the EXACT SPOKEN WORDS STRICTLY VERBATIM in the exact spoken language/mix (Hindi, Hinglish, or English—never paraphrase, invent extra lines, or translate away spoken Hinglish/Hindi words). Break speech into short, punchy 2 to 6 word viral Reels chunks with tight sub-second timing in "MM:SS.s" format (e.g. "00:00.4" to "00:02.1") matched accurately to when each phrase is actually spoken in the audio!
+   - If the video is silent or music-only with no intelligible speech, generate 6 to 8 short (3-6 word) engaging Hinglish/Hindi/English subtitle lines timed smoothly across the video duration.
+4. "captions": Exactly 12 viral captions split cleanly into 3 language styles:
    - "hindi": 4 expressive captions in Devanagari Hindi (shayari, relatable, or bold desi lines matching the video mood).
    - "hinglish": 4 witty, trendy Hinglish captions (engaging, youth-focused).
    - "english": 4 short, modern aesthetic English captions.
-4. "trending_hashtags": Exactly 15 high-reach Indian Instagram Reels & YouTube Shorts relevant to the video (each starting with #).
-5. "viral_tip": 1 concise, actionable tip on what trending music/audio mood and IST posting time works best for this clip.
+5. "trending_hashtags": Exactly 15 high-reach Indian Instagram Reels & YouTube Shorts relevant to the video (each starting with #).
+6. "viral_tip": 1 concise, actionable tip on what trending music/audio mood and IST posting time works best for this clip.
 
 Rules:
 - Keep the tone trendy, desi, and engaging for Indian youth.
@@ -69,6 +76,28 @@ const CREATOR_RESPONSE_SCHEMA = {
       type: Type.ARRAY,
       description: 'Exactly 5 short, catchy 2-4 word Hindi/Hinglish cover text hooks.',
       items: { type: Type.STRING },
+    },
+    auto_captions: {
+      type: Type.ARRAY,
+      description: 'REQUIRED non-empty array of timed subtitle cues. Strictly verbatim 2-6 word phrases synced to spoken audio in MM:SS.s format when speech exists, otherwise 6-8 vibe-matched lines.',
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          start_time: {
+            type: Type.STRING,
+            description: 'Cue start timestamp in MM:SS.s format tightly synced to spoken audio (e.g. "00:00.4").',
+          },
+          end_time: {
+            type: Type.STRING,
+            description: 'Cue end timestamp in MM:SS.s format tightly synced to spoken audio (e.g. "00:02.3").',
+          },
+          text: {
+            type: Type.STRING,
+            description: 'Exact verbatim spoken 2-6 word phrase in Hindi/Hinglish/English (or vibe subtitle if silent/music-only).',
+          },
+        },
+        required: ['start_time', 'end_time', 'text'],
+      },
     },
     captions: {
       type: Type.OBJECT,
@@ -104,6 +133,7 @@ const CREATOR_RESPONSE_SCHEMA = {
   required: [
     'best_photo_moments',
     'thumbnail_text_hooks',
+    'auto_captions',
     'captions',
     'trending_hashtags',
     'viral_tip',
@@ -136,14 +166,13 @@ function getErrorText(err: unknown): string {
 function isTransient503OrOverloaded(err: unknown): boolean {
   const text = getErrorText(err).toLowerCase();
   return (
-    text.includes('503') ||
+    /\b503\b/.test(text) ||
+    /\b500\b/.test(text) ||
     text.includes('unavailable') ||
     text.includes('overloaded') ||
     text.includes('high demand') ||
     text.includes('try again later') ||
-    text.includes('deadline_exceeded') ||
-    text.includes('internal') ||
-    text.includes('500')
+    text.includes('deadline_exceeded')
   );
 }
 
@@ -157,23 +186,51 @@ function isModelNotFound404(err: unknown): boolean {
   );
 }
 
+function isQuotaExceeded429(err: unknown): boolean {
+  const text = getErrorText(err).toLowerCase();
+  return (
+    text.includes('429') ||
+    text.includes('resource_exhausted') ||
+    text.includes('quota')
+  );
+}
+
+function parseCooldownMs(err: unknown): number {
+  const text = getErrorText(err);
+  const match = text.match(/retryDelay["']?\s*:\s*["']?(\d+)s/i);
+  if (match) {
+    const seconds = Number(match[1]);
+    if (Number.isFinite(seconds) && seconds > 0) {
+      return Math.min(Math.max(seconds * 1000, 15_000), 180_000);
+    }
+  }
+  return 45 * 1000;
+}
+
 async function generateWithFallbackChain(
   ai: GoogleGenAI,
   parts: Array<{ inlineData: { mimeType: string; data: string } } | { text: string }>,
   onStatus: (message: string) => void,
 ) {
   let lastError: unknown;
+  const now = Date.now();
+  const activeModels = MODEL_FALLBACK_CHAIN.filter(
+    (entry) => (modelCooldownUntil.get(entry.model) ?? 0) <= now,
+  );
+  const candidates = activeModels.length > 0 ? activeModels : MODEL_FALLBACK_CHAIN;
 
-  for (let modelIndex = 0; modelIndex < MODEL_FALLBACK_CHAIN.length; modelIndex++) {
-    const target = MODEL_FALLBACK_CHAIN[modelIndex];
-    const maxAttemptsPerModel = 2;
+  for (let modelIndex = 0; modelIndex < candidates.length; modelIndex++) {
+    const target = candidates[modelIndex];
+    const maxAttemptsPerModel = 3;
 
     for (let attempt = 1; attempt <= maxAttemptsPerModel; attempt++) {
       try {
         if (modelIndex === 0 && attempt === 1) {
-          onStatus('Generating viral captions...');
+          onStatus('Generating captions...');
+        } else if (attempt > 1) {
+          onStatus('Model busy, retrying...');
         } else {
-          onStatus(`Switching model / retrying (${target.model})...`);
+          onStatus('Switching model...');
         }
 
         const config: Record<string, unknown> = {
@@ -192,37 +249,49 @@ async function generateWithFallbackChain(
         });
       } catch (err) {
         lastError = err;
-        console.warn(
-          `[api/analyze] ${target.model} attempt ${attempt}/${maxAttemptsPerModel} failed:`,
-          getErrorText(err),
-        );
 
-        // If model ID isn't available on this endpoint, skip straight to next fallback model
-        if (isModelNotFound404(err)) {
-          onStatus('Switching model / retrying...');
-          break;
+        // If model ID isn't available or its per-model quota is exhausted, cool down briefly and switch model
+        if (isModelNotFound404(err) || isQuotaExceeded429(err)) {
+          if (isQuotaExceeded429(err)) {
+            modelCooldownUntil.set(target.model, Date.now() + parseCooldownMs(err));
+          }
+          if (modelIndex < candidates.length - 1) {
+            console.info(
+              `[api/analyze] ${target.model} unavailable (${isQuotaExceeded429(err) ? '429 quota' : '404'}), switching to ${candidates[modelIndex + 1].model}.`,
+            );
+            onStatus('Switching model...');
+            break;
+          }
+          throw err;
         }
 
-        // On 503/overload, wait 1 second and retry up to 2 times per model before falling back
+        // On 503/500/overload, wait briefly with progressive backoff before retrying or switching
         if (isTransient503OrOverloaded(err)) {
           if (attempt < maxAttemptsPerModel) {
-            onStatus('Switching model / retrying...');
-            await new Promise((resolve) => setTimeout(resolve, 1000));
+            const delayMs = attempt === 1 ? 900 : 1800;
+            console.info(
+              `[api/analyze] ${target.model} busy, retrying in ${delayMs}ms (${attempt}/${maxAttemptsPerModel}).`,
+            );
+            onStatus('Model busy, retrying...');
+            await new Promise((resolve) => setTimeout(resolve, delayMs));
             continue;
           }
-          if (modelIndex < MODEL_FALLBACK_CHAIN.length - 1) {
-            onStatus('Switching model / retrying...');
+          if (modelIndex < candidates.length - 1) {
+            console.info(
+              `[api/analyze] ${target.model} still busy, switching to ${candidates[modelIndex + 1].model}.`,
+            );
+            onStatus('Switching model...');
             break;
           }
         }
 
-        // Non-transient errors (e.g. 401 API key invalid, 429 quota) fail immediately
+        // Non-transient errors (e.g. 401 API key invalid) fail immediately
         throw err;
       }
     }
   }
 
-  throw lastError ?? new Error('All Gemini models are currently busy (503). Please retry in a moment.');
+  throw lastError ?? new Error('AI servers are temporarily busy. Please tap Retry in a moment.');
 }
 
 interface IncomingKeyframe {
@@ -234,7 +303,7 @@ interface IncomingKeyframe {
 async function startServer() {
   const app = express();
 
-  app.use(express.json({ limit: '8mb' }));
+  app.use(express.json({ limit: '14mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ ok: true });
@@ -278,6 +347,7 @@ async function startServer() {
         keyframes?: unknown;
         niche?: unknown;
         durationSeconds?: unknown;
+        audio?: { mimeType?: unknown; base64?: unknown };
       };
 
       if (!Array.isArray(body?.keyframes) || body.keyframes.length === 0) {
@@ -344,27 +414,78 @@ async function startServer() {
         });
       });
 
-      const promptSummary = [
-        `Video duration: ${durationText}.`,
-        safeNiche !== 'Auto Detect' ? `Selected Content Vibe: ${safeNiche}.` : 'Content Vibe: Auto Detect from the frames.',
-        `Provided timestamps in order: ${validatedFrames.map((f) => f.timestamp).join(', ')}.`,
-        'Return strictly valid JSON with:',
-        '- 4 best_photo_moments (matching the provided timestamps and explaining the visual appeal of each frame),',
-        '- 5 punchy thumbnail_text_hooks in Hindi/Hinglish (2-4 words each),',
-        '- 12 viral captions (4 in "hindi", 4 in "hinglish", 4 in "english"),',
-        '- 15 trending_hashtags for Indian Instagram Reels & YouTube Shorts,',
-        '- 1 concise viral_tip covering music mood & IST posting time.',
-      ].join(' ');
+      let validatedAudio: { mimeType: string; base64: string } | null = null;
+      if (body?.audio && typeof body.audio === 'object') {
+        const audioMime =
+          typeof body.audio.mimeType === 'string' && ALLOWED_AUDIO_MIMES.has(body.audio.mimeType)
+            ? body.audio.mimeType
+            : 'audio/wav';
+        const audioBase64 =
+          typeof body.audio.base64 === 'string' ? body.audio.base64.trim() : '';
+        if (audioBase64 && audioBase64.length <= MAX_AUDIO_BASE64_CHARS) {
+          validatedAudio = { mimeType: audioMime, base64: audioBase64 };
+        }
+      }
 
-      parts.push({ text: promptSummary });
+      const frameOnlyParts: Array<
+        { inlineData: { mimeType: string; data: string } } | { text: string }
+      > = [...parts];
 
-      const response = await generateWithFallbackChain(ai, parts, (msg) => {
-        writeEvent({ type: 'status', message: msg });
-      });
+      if (validatedAudio) {
+        parts.push({
+          text: 'Spoken audio track extracted from the video (transcribe spoken words strictly verbatim with exact MM:SS.s timing in auto_captions):',
+        });
+        parts.push({
+          inlineData: {
+            mimeType: validatedAudio.mimeType,
+            data: validatedAudio.base64,
+          },
+        });
+      }
+
+      const buildSummaryText = (withAudio: boolean) =>
+        [
+          `Video duration: ${durationText}.`,
+          safeNiche !== 'Auto Detect' ? `Selected Content Vibe: ${safeNiche}.` : 'Content Vibe: Auto Detect from the frames.',
+          `Provided timestamps in order: ${validatedFrames.map((f) => f.timestamp).join(', ')}.`,
+          'Return strictly valid JSON with:',
+          '- 4 best_photo_moments (matching the provided timestamps and explaining the visual appeal of each frame),',
+          '- 5 punchy thumbnail_text_hooks in Hindi/Hinglish (2-4 words each),',
+          withAudio
+            ? '- REQUIRED non-empty "auto_captions": strictly verbatim 2-6 word phrases matching the EXACT spoken words in the audio (Hindi/Hinglish/English) with tight MM:SS.s start_time and end_time synced to the speech (or 6-8 vibe lines if music-only/no speech),'
+            : '- REQUIRED non-empty "auto_captions": 6 to 8 timed lines (start_time, end_time, text) matched to the video moments, hooks, and content vibe in Hinglish/Hindi/English,',
+          '- 12 viral captions (4 in "hindi", 4 in "hinglish", 4 in "english"),',
+          '- 15 trending_hashtags for Indian Instagram Reels & YouTube Shorts,',
+          '- 1 concise viral_tip covering music mood & IST posting time.',
+        ].join(' ');
+
+      parts.push({ text: buildSummaryText(Boolean(validatedAudio)) });
+      frameOnlyParts.push({ text: buildSummaryText(false) });
+
+      let response;
+      try {
+        response = await generateWithFallbackChain(ai, parts, (msg) => {
+          writeEvent({ type: 'status', message: msg });
+        });
+      } catch (primaryErr) {
+        const errMsg = getErrorText(primaryErr).toLowerCase();
+        const isAuthError =
+          errMsg.includes('permission_denied') || errMsg.includes('api_key_invalid');
+        // If audio payload caused overload/timeout/bad-request, gracefully fall back to frames-only
+        if (validatedAudio && !isAuthError && !isQuotaExceeded429(primaryErr)) {
+          console.info('[api/analyze] Retrying with keyframes-only after audio pass failure.');
+          writeEvent({ type: 'status', message: 'Retrying with frames...' });
+          response = await generateWithFallbackChain(ai, frameOnlyParts, (msg) => {
+            writeEvent({ type: 'status', message: msg });
+          });
+        } else {
+          throw primaryErr;
+        }
+      }
 
       const rawText = (response.text ?? '').trim();
       if (!rawText) {
-        throw new Error('Gemini returned an empty response. Please try again.');
+        throw new Error('AI returned an empty response. Please tap Retry.');
       }
 
       const cleanJsonText = rawText
@@ -373,7 +494,16 @@ async function startServer() {
         .replace(/\s*```$/i, '')
         .trim();
 
-      const parsed = JSON.parse(cleanJsonText);
+      let parsed;
+      try {
+        parsed = JSON.parse(cleanJsonText);
+      } catch {
+        const objectMatch = cleanJsonText.match(/\{[\s\S]*\}/);
+        if (!objectMatch) {
+          throw new Error('Could not parse AI response. Please tap Retry.');
+        }
+        parsed = JSON.parse(objectMatch[0]);
+      }
 
       const normalizedMoments = validatedFrames.map((vf, idx) => {
         const aiMoment = Array.isArray(parsed.best_photo_moments)
@@ -391,22 +521,39 @@ async function startServer() {
         };
       });
 
+      const safeHooks = Array.isArray(parsed.thumbnail_text_hooks)
+        ? parsed.thumbnail_text_hooks.slice(0, 5).map((h: unknown) => String(h).trim()).filter(Boolean)
+        : [];
+      const safeHindi = Array.isArray(parsed.captions?.hindi)
+        ? parsed.captions.hindi.slice(0, 4).map((c: unknown) => String(c).trim()).filter(Boolean)
+        : [];
+      const safeHinglish = Array.isArray(parsed.captions?.hinglish)
+        ? parsed.captions.hinglish.slice(0, 4).map((c: unknown) => String(c).trim()).filter(Boolean)
+        : [];
+      const safeEnglish = Array.isArray(parsed.captions?.english)
+        ? parsed.captions.english.slice(0, 4).map((c: unknown) => String(c).trim()).filter(Boolean)
+        : [];
+
+      const safeCaptions = {
+        hindi: safeHindi,
+        hinglish: safeHinglish,
+        english: safeEnglish,
+      };
+
+      const finalAutoCaptions = ensureAutoCaptions({
+        rawAutoCaptions: parsed.auto_captions ?? parsed.autoCaptions,
+        hooks: safeHooks,
+        moments: normalizedMoments,
+        captions: safeCaptions,
+        niche: safeNiche,
+        durationSeconds: Number.isFinite(parsedDuration) ? parsedDuration : undefined,
+      });
+
       const normalized = {
         best_photo_moments: normalizedMoments,
-        thumbnail_text_hooks: Array.isArray(parsed.thumbnail_text_hooks)
-          ? parsed.thumbnail_text_hooks.slice(0, 5).map((h: unknown) => String(h))
-          : [],
-        captions: {
-          hindi: Array.isArray(parsed.captions?.hindi)
-            ? parsed.captions.hindi.slice(0, 4).map((c: unknown) => String(c))
-            : [],
-          hinglish: Array.isArray(parsed.captions?.hinglish)
-            ? parsed.captions.hinglish.slice(0, 4).map((c: unknown) => String(c))
-            : [],
-          english: Array.isArray(parsed.captions?.english)
-            ? parsed.captions.english.slice(0, 4).map((c: unknown) => String(c))
-            : [],
-        },
+        thumbnail_text_hooks: safeHooks,
+        auto_captions: finalAutoCaptions,
+        captions: safeCaptions,
         trending_hashtags: Array.isArray(parsed.trending_hashtags)
           ? parsed.trending_hashtags.slice(0, 15).map((tag: unknown) => {
               const s = String(tag).trim();
@@ -425,17 +572,22 @@ async function startServer() {
     } catch (err: unknown) {
       const message =
         err instanceof Error ? err.message : 'Unexpected error while analyzing frames.';
-      console.error('[api/analyze error]', message);
 
       if (message.includes('PERMISSION_DENIED') || message.includes('API_KEY_INVALID')) {
+        console.info('[api/analyze] Invalid or missing API key.');
         sendError(401, 'Invalid or missing Gemini API key. Check Settings > Secrets.');
         return;
       }
-      if (message.includes('RESOURCE_EXHAUSTED')) {
-        sendError(429, 'Gemini API rate limit reached. Wait a few seconds and click Retry.');
+      if (isQuotaExceeded429(err)) {
+        console.info('[api/analyze] Free-tier daily quota exhausted across models.');
+        sendError(
+          429,
+          'Free-tier daily Gemini API quota reached across available models. Upgrading to a paid tier increases your quota — you can select a billing-enabled API key in Settings > Secrets.',
+        );
         return;
       }
       if (isTransient503OrOverloaded(err)) {
+        console.info('[api/analyze] Upstream models temporarily busy (503).');
         sendError(
           503,
           'AI servers are temporarily busy across backup models. Please tap Retry in a moment.',
@@ -443,6 +595,7 @@ async function startServer() {
         return;
       }
 
+      console.error('[api/analyze error]', message);
       sendError(500, message);
     }
   });

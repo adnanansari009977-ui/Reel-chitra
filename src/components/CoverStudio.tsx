@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Copy, Download, Film, Play, Type as TypeIcon } from 'lucide-react';
+import { Check, Copy, Download, Film, Play, Sparkles, Type as TypeIcon } from 'lucide-react';
 import { ExtractedFrame, HookPosition, HookStyle } from '../types/creator';
 import { renderCoverPhotoPng } from '../utils/videoFrames';
 
@@ -73,28 +73,35 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({
   const isPortrait = activeFrame ? activeFrame.height > activeFrame.width : true;
 
   return (
-    <section id="cover-studio" className="scroll-mt-20">
-      <div className="mb-5 flex flex-wrap items-baseline justify-between gap-4 border-b border-slate-200 pb-4">
+    <section
+      id="cover-studio"
+      className="scroll-mt-20 rounded-2xl border border-indigo-400/25 bg-[#12182D]/95 p-5 sm:p-7 shadow-[0_20px_50px_-24px_rgba(249,115,22,0.22)]"
+    >
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-5">
         <div>
-          <h2 className="font-display text-2xl font-semibold tracking-tight text-slate-900">
+          <div className="mb-1.5 inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Structured Thumbnail Builder</span>
+          </div>
+          <h2 className="font-display text-2xl font-bold tracking-tight text-white">
             Cover Photo Studio
           </h2>
-          <p className="mt-1 text-sm text-slate-600">
+          <p className="mt-1 text-sm text-slate-300">
             Select one of the 4 AI-detected peak frames, pair it with a catchy 2–4 word hook, and export as PNG.
           </p>
         </div>
-        <div className="text-xs font-mono tabular-nums text-slate-500">
-          <span>{frames.length} best moments</span>
-          <span aria-hidden="true" className="mx-2">·</span>
-          <span>{hooks.length} hooks ready</span>
+        <div className="text-xs font-mono tabular-nums text-slate-300">
+          <span className="text-amber-300 font-semibold">{frames.length} best moments</span>
+          <span aria-hidden="true" className="mx-2 text-slate-500">·</span>
+          <span className="text-purple-300 font-semibold">{hooks.length} hooks ready</span>
         </div>
       </div>
 
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 items-start">
         {/* Left: Live Cover Preview + Export Controls */}
-        <div className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-5">
+        <div className="lg:col-span-5 rounded-xl border border-white/10 bg-[#0D1224] p-5">
           <div className="mb-4 flex items-center justify-between gap-3">
-            <span className="text-xs font-medium text-slate-500">
+            <span className="text-xs font-medium text-slate-300">
               {activeFrame ? (
                 <span className="font-mono tabular-nums">
                   Frame {selectedFrameIndex + 1} · {activeFrame.timestamp} ({activeFrame.width}×{activeFrame.height})
@@ -107,7 +114,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({
               type="button"
               disabled={!activeFrame || downloading}
               onClick={handleDownloadCover}
-              className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-amber-400 via-orange-500 to-rose-500 px-3.5 py-2 text-xs font-bold text-slate-950 hover:brightness-110 disabled:opacity-40 transition-all whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{downloading ? 'Exporting...' : 'Download PNG'}</span>
@@ -115,10 +122,10 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({
           </div>
 
           {/* Preview Canvas Box */}
-          <div className="flex justify-center rounded-lg bg-slate-950 p-3">
+          <div className="flex justify-center rounded-lg bg-slate-950 p-3 border border-white/5">
             {extractingFrames ? (
               <div className="flex h-[420px] w-full max-w-[260px] flex-col items-center justify-center gap-3 text-slate-300">
-                <Film className="h-7 w-7 animate-pulse" aria-hidden="true" />
+                <Film className="h-7 w-7 animate-pulse text-orange-400" aria-hidden="true" />
                 <span className="text-xs font-medium">Extracting high-res frames...</span>
               </div>
             ) : activeFrame && activeFrame.dataUrl ? (
@@ -185,22 +192,22 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({
           </div>
 
           {/* Overlay Customization */}
-          <div className="mt-5 space-y-4 border-t border-slate-100 pt-4">
+          <div className="mt-5 space-y-4 border-t border-white/10 pt-4">
             <div>
               <div className="mb-1.5 flex items-center justify-between">
-                <label htmlFor="custom-hook-input" className="text-xs font-medium text-slate-700">
+                <label htmlFor="custom-hook-input" className="text-xs font-medium text-slate-300">
                   Cover Hook Text
                 </label>
                 <button
                   type="button"
                   onClick={handleCopyHook}
                   disabled={!selectedHook.trim()}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900 disabled:opacity-40 cursor-pointer"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-slate-300 hover:text-white disabled:opacity-40 cursor-pointer"
                 >
                   {copiedHook ? (
                     <>
-                      <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                      <span className="text-emerald-700">Copied</span>
+                      <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                      <span className="text-emerald-300">Copied</span>
                     </>
                   ) : (
                     <>
@@ -221,13 +228,13 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({
                   value={selectedHook}
                   onChange={(e) => setSelectedHook(e.target.value)}
                   placeholder="Type or select a hook below..."
-                  className="w-full rounded-lg border border-slate-200 bg-neutral-50 py-2 pl-9 pr-3 text-sm text-slate-900 focus:border-orange-600 focus:bg-white focus:outline-none"
+                  className="w-full rounded-lg border border-white/15 bg-white/5 py-2 pl-9 pr-3 text-sm text-white placeholder:text-slate-400 focus:border-orange-400 focus:bg-white/10 focus:outline-none"
                 />
               </div>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+              <div className="flex items-center gap-1 rounded-lg bg-white/5 p-1 border border-white/10">
                 {(['top', 'center', 'bottom'] as HookPosition[]).map((pos) => (
                   <button
                     key={pos}
@@ -235,8 +242,8 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({
                     onClick={() => setHookPosition(pos)}
                     className={`rounded-md px-2.5 py-1 text-xs font-medium capitalize transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       hookPosition === pos
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-orange-500 text-white'
+                        : 'text-slate-300 hover:text-white'
                     }`}
                   >
                     {pos}
@@ -244,7 +251,7 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({
                 ))}
               </div>
 
-              <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+              <div className="flex items-center gap-1 rounded-lg bg-white/5 p-1 border border-white/10">
                 {(
                   [
                     { id: 'bold-saffron', label: 'Saffron' },
@@ -258,8 +265,8 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({
                     onClick={() => setHookStyle(st.id)}
                     className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       hookStyle === st.id
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-purple-600 text-white'
+                        : 'text-slate-300 hover:text-white'
                     }`}
                   >
                     {st.label}
@@ -271,15 +278,15 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({
         </div>
 
         {/* Right: 4 Best Photo Moments + 5 Hooks + Original Video Player */}
-        <div className="lg:col-span-7 space-y-6">
+        <div className="lg:col-span-7 space-y-5">
           {/* 4 Best Photo Moments */}
-          <div className="rounded-xl border border-slate-200 bg-white">
-            <div className="border-b border-slate-100 px-5 py-3.5">
-              <h3 className="text-sm font-semibold text-slate-900">
+          <div className="rounded-xl border border-white/10 bg-[#0D1224]">
+            <div className="border-b border-white/10 px-5 py-3.5">
+              <h3 className="text-sm font-semibold text-white">
                 4 Best Photo Moments
               </h3>
             </div>
-            <div className="divide-y divide-slate-100">
+            <div className="divide-y divide-white/10">
               {frames.map((frame, index) => {
                 const isSelected = index === selectedFrameIndex;
                 return (
@@ -288,10 +295,10 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({
                     type="button"
                     onClick={() => handleSelectFrame(index)}
                     className={`flex w-full items-center gap-4 px-5 py-3.5 text-left transition-colors cursor-pointer ${
-                      isSelected ? 'bg-orange-50/70' : 'hover:bg-neutral-50'
+                      isSelected ? 'bg-orange-500/15' : 'hover:bg-white/5'
                     }`}
                   >
-                    <div className="relative h-16 w-12 shrink-0 overflow-hidden rounded-md border border-slate-200 bg-slate-900 flex items-center justify-center">
+                    <div className="relative h-16 w-12 shrink-0 overflow-hidden rounded-md border border-white/15 bg-slate-900 flex items-center justify-center">
                       {frame.dataUrl ? (
                         <img
                           src={frame.dataUrl}
@@ -304,10 +311,10 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({
                       )}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2 text-xs text-slate-500">
+                      <div className="flex items-center gap-2 text-xs text-slate-400">
                         <span
                           className={`font-mono font-semibold tabular-nums ${
-                            isSelected ? 'text-orange-700' : 'text-slate-900'
+                            isSelected ? 'text-amber-300' : 'text-slate-200'
                           }`}
                         >
                           {frame.timestamp}
@@ -315,13 +322,13 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({
                         <span aria-hidden="true">·</span>
                         <span>Moment {index + 1}</span>
                       </div>
-                      <p className="mt-1 text-sm leading-snug text-slate-700">
+                      <p className="mt-1 text-sm leading-snug text-slate-200">
                         {frame.description}
                       </p>
                     </div>
                     <span
-                      className={`shrink-0 text-xs font-medium ${
-                        isSelected ? 'text-orange-700' : 'text-slate-400'
+                      className={`shrink-0 text-xs font-semibold ${
+                        isSelected ? 'text-amber-300' : 'text-slate-400'
                       }`}
                     >
                       {isSelected ? 'Selected' : 'Preview'}
@@ -333,15 +340,15 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({
           </div>
 
           {/* 5 Thumbnail Text Hooks */}
-          <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <div className="rounded-xl border border-white/10 bg-[#0D1224] p-5">
             <div className="mb-3 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-900">
+              <h3 className="text-sm font-semibold text-white">
                 5 Thumbnail Text Hooks
               </h3>
               <button
                 type="button"
                 onClick={() => setSelectedHook('')}
-                className="text-xs font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
+                className="text-xs font-medium text-slate-400 hover:text-white cursor-pointer"
               >
                 Clear overlay
               </button>
@@ -354,10 +361,10 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({
                     key={`${hook}-${idx}`}
                     type="button"
                     onClick={() => setSelectedHook(hook)}
-                    className={`rounded-lg border px-3.5 py-2 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`rounded-full border px-3.5 py-2 text-sm font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                       active
-                        ? 'border-orange-600 bg-orange-600 text-white'
-                        : 'border-slate-200 bg-neutral-50 text-slate-800 hover:border-slate-300 hover:bg-white'
+                        ? 'border-amber-400/60 bg-gradient-to-r from-orange-500 to-rose-500 text-white shadow-sm'
+                        : 'border-white/15 bg-white/5 text-slate-200 hover:border-white/30 hover:bg-white/10'
                     }`}
                   >
                     {hook}
@@ -369,13 +376,13 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({
 
           {/* Original Video Playback Reference */}
           {videoUrl && (
-            <div className="rounded-xl border border-slate-200 bg-white p-5">
+            <div className="rounded-xl border border-white/10 bg-[#0D1224] p-5">
               <div className="mb-3 flex items-center justify-between">
-                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                  <Play className="h-4 w-4 text-slate-500" aria-hidden="true" />
+                <div className="flex items-center gap-2 text-sm font-semibold text-white">
+                  <Play className="h-4 w-4 text-amber-300" aria-hidden="true" />
                   <span>Source Video Scrubbing</span>
                 </div>
-                <span className="text-xs text-slate-500">
+                <span className="text-xs text-slate-400">
                   Clicking any moment above seeks directly to that timestamp
                 </span>
               </div>

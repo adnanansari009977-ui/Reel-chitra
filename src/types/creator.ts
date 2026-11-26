@@ -9,9 +9,16 @@ export interface CreatorCaptions {
   english: string[];
 }
 
+export interface AutoCaptionCue {
+  start_time: string;
+  end_time: string;
+  text: string;
+}
+
 export interface CreatorAnalysisResult {
   best_photo_moments: PhotoMoment[];
   thumbnail_text_hooks: string[];
+  auto_captions: AutoCaptionCue[];
   captions: CreatorCaptions;
   trending_hashtags: string[];
   viral_tip: string;
@@ -40,9 +47,8 @@ export type CreatorNiche =
   | 'Auto Detect'
   | 'Vlog / Lifestyle'
   | 'Comedy / Skit'
-  | 'Fitness / Gym'
-  | 'Travel / Aesthetic'
-  | 'Shayari / Motivation';
+  | 'Shayari / Motivation'
+  | 'Story / Facts';
 
 export type HookPosition = 'top' | 'center' | 'bottom';
 export type HookStyle = 'bold-saffron' | 'clean-white' | 'cinema-dark';
