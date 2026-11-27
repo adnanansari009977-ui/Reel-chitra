@@ -23,8 +23,24 @@
 
 @keyframes rc-word-pop {
   0% {
+    opacity: 0.9;
+    transform: translateY(1px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.rc-word-pop {
+  display: inline-block;
+  animation: rc-word-pop 55ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes rc-emoji-pop {
+  0% {
     opacity: 0;
-    transform: translateY(4px) scale(0.86);
+    transform: translateY(6px) scale(0.72);
   }
   70% {
     opacity: 1;
@@ -36,8 +52,25 @@
   }
 }
 
-.rc-word-pop {
-  display: inline-block;
-  animation: rc-word-pop 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+.rc-emoji-pop {
+  animation: rc-emoji-pop 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+@keyframes rc-multipop-step {
+  0% {
+    opacity: 0.85;
+    transform: scale(0.9);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.rc-multipop-step {
+  animation: rc-multipop-step 105ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}

@@ -37,7 +37,11 @@ import {
   readVideoMetadata,
   VideoMeta,
 } from './utils/videoFrames';
-import { extractCompressedAudioWav } from './utils/videoAudio';
+import {
+  alignCaptionsToAudioProfile,
+  extractCompressedAudioWav,
+} from './utils/videoAudio';
+import { normalizeCuesToDuration } from './utils/videoCaptionConfig';
 
 import {
   activateProSubscription,
@@ -387,9 +391,22 @@ export default function App() {
         durationSeconds: extracted.duration,
       });
 
+      const syncedAutoCaptions = audioPayload?.profile
+        ? alignCaptionsToAudioProfile(
+            guaranteedAutoCaptions,
+            audioPayload.profile,
+            extracted.duration,
+          )
+        : normalizeCuesToDuration(
+            guaranteedAutoCaptions,
+            extracted.duration,
+            undefined,
+            true,
+          );
+
       const normalizedResult: CreatorAnalysisResult = {
         ...parsedResult,
-        auto_captions: guaranteedAutoCaptions,
+        auto_captions: syncedAutoCaptions,
       };
 
       setResult(normalizedResult);
@@ -994,7 +1011,6 @@ export default function App() {
           ) : (
             <div className="space-y-10">
               <CoverStudio
-                videoUrl={videoUrl}
                 frames={frames}
                 hooks={result.thumbnail_text_hooks}
                 extractingFrames={false}

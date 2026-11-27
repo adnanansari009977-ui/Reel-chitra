@@ -1,17 +1,15 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Check, Copy, Download, Film, Play, Sparkles, Type as TypeIcon } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Check, Copy, Download, Film, Sparkles, Type as TypeIcon } from 'lucide-react';
 import { ExtractedFrame, HookPosition, HookStyle } from '../types/creator';
 import { renderCoverPhotoPng } from '../utils/videoFrames';
 
 interface CoverStudioProps {
-  videoUrl: string | null;
   frames: ExtractedFrame[];
   hooks: string[];
   extractingFrames: boolean;
 }
 
 export const CoverStudio: React.FC<CoverStudioProps> = ({
-  videoUrl,
   frames,
   hooks,
   extractingFrames,
@@ -22,7 +20,6 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({
   const [hookStyle, setHookStyle] = useState<HookStyle>('bold-saffron');
   const [downloading, setDownloading] = useState(false);
   const [copiedHook, setCopiedHook] = useState(false);
-  const videoPlayerRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
     setSelectedFrameIndex(0);
@@ -36,10 +33,6 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({
 
   const handleSelectFrame = (index: number) => {
     setSelectedFrameIndex(index);
-    const frame = frames[index];
-    if (frame && videoPlayerRef.current) {
-      videoPlayerRef.current.currentTime = frame.seconds;
-    }
   };
 
   const handleDownloadCover = async () => {
@@ -373,28 +366,6 @@ export const CoverStudio: React.FC<CoverStudioProps> = ({
               })}
             </div>
           </div>
-
-          {/* Original Video Playback Reference */}
-          {videoUrl && (
-            <div className="rounded-xl border border-white/10 bg-[#0D1224] p-5">
-              <div className="mb-3 flex items-center justify-between">
-                <div className="flex items-center gap-2 text-sm font-semibold text-white">
-                  <Play className="h-4 w-4 text-amber-300" aria-hidden="true" />
-                  <span>Source Video Scrubbing</span>
-                </div>
-                <span className="text-xs text-slate-400">
-                  Clicking any moment above seeks directly to that timestamp
-                </span>
-              </div>
-              <video
-                ref={videoPlayerRef}
-                src={videoUrl}
-                controls
-                playsInline
-                className="max-h-[260px] w-full rounded-lg bg-black"
-              />
-            </div>
-          )}
         </div>
       </div>
     </section>

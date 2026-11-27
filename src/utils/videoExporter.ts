@@ -1,7 +1,19 @@
 import { AutoCaptionCue } from '../types/creator';
 import {
+  getCaptionContextVisual,
+  MatchedCaptionContextVisual,
+  selectContextVisualsForCues,
+} from './captionContextVisuals';
+import {
   findActiveCaptionCue,
+  getAdaptiveCaptionLeadSeconds,
+  getCaptionStyleVisualSpec,
+  getDefaultFocusWordIndex,
   getWordByWordCueState,
+  MULTI_POP_PALETTE,
+  normalizeCuesToDuration,
+  resolveCaptionWordColors,
+  VIDEO_ENHANCE_FILTER,
   VideoCaptionSettings,
 } from './videoCaptionConfig';
 
@@ -30,75 +42,206 @@ export function drawCaptionOnCanvas(
   cue: AutoCaptionCue,
   settings: VideoCaptionSettings,
   currentTimeSeconds: number,
+  effectiveEndSeconds?: number,
+  startSecondsOverride?: number,
+  contextVisualOverride?: MatchedCaptionContextVisual | null,
+  globalWordOffset = 0,
+  cueIndex = 0,
 ) {
   const wordState = getWordByWordCueState(
     cue,
     currentTimeSeconds,
     settings.wordByWord,
     false,
+    effectiveEndSeconds,
+    startSecondsOverride,
+    1,
   );
-  if (wordState.visibleWords.length === 0) return;
+  if (wordState.words.length === 0) return;
 
   const {
     textColor,
     highlightColor,
     showBackgroundBox,
     wordByWord,
+    showContextVisuals,
     fontSize,
     position,
   } = settings;
-  const scaledFontSize = Math.max(16, Math.round(canvasHeight * (fontSize / 480)));
-  const fontFamily = '"Bricolage Grotesque", "Noto Sans Devanagari", system-ui, sans-serif';
+  const isMultiPop = settings.style === 'multi_pop';
+  const activeMultiWordIdx = wordByWord
+    ? Math.max(0, Math.min(wordState.words.length - 1, wordState.activeWordIndex))
+    : 0;
+  const wordsToRender = isMultiPop
+    ? wordByWord
+      ? [wordState.words[activeMultiWordIdx]]
+      : wordState.words.slice(0, 2)
+    : wordState.visibleWords;
+  if (wordsToRender.length === 0) return;
+
+  const multiPopStepIndex = wordByWord ? globalWordOffset + activeMultiWordIdx : cueIndex;
+  const multiPopSwatch = MULTI_POP_PALETTE[multiPopStepIndex % MULTI_POP_PALETTE.length];
+
+  const isPunchHighlight = settings.style === 'punch_highlight';
+  const isRedWhite = settings.style === 'red_white';
+  const useDualStyling = wordByWord || isPunchHighlight || isRedWhite;
+  const fallbackFocusIdx = getDefaultFocusWordIndex(wordsToRender);
+
+  const visualSpec = getCaptionStyleVisualSpec(settings.style);
+  let scaledFontSize = Math.max(
+    16,
+    Math.round(canvasHeight * (fontSize / 480) * visualSpec.sizeMultiplier),
+  );
+  const fontFamily = visualSpec.fontFamily;
+  const fontStylePrefix = visualSpec.fontStyle === 'italic' ? 'italic ' : '';
+  const buildCanvasFont = (size: number, weight = visualSpec.fontWeight) =>
+    `${fontStylePrefix}${weight} ${size}px ${fontFamily}`;
+  const wordPalette = resolveCaptionWordColors(settings);
+
+  const contextVisual = showContextVisuals
+    ? contextVisualOverride !== undefined
+      ? contextVisualOverride
+      : getCaptionContextVisual(cue.text)
+    : null;
 
   ctx.save();
-  ctx.font = `800 ${scaledFontSize}px ${fontFamily}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
+  if ('letterSpacing' in ctx) {
+    (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing =
+      visualSpec.letterSpacing;
+  }
 
   const maxLineWidth = canvasWidth * 0.86;
-  const indexedWords = wordState.visibleWords.map((word, idx) => ({
-    text: word,
-    isActive: wordByWord && idx === wordState.activeWordIndex,
-  }));
+  const indexedWords = wordsToRender.map((word, idx) => {
+    const isActive = isMultiPop
+      ? true
+      : wordByWord
+        ? idx === wordState.activeWordIndex
+        : (isPunchHighlight || isRedWhite) && idx === fallbackFocusIdx;
+    const text =
+      isPunchHighlight && isActive
+        ? word.toUpperCase()
+        : visualSpec.uppercase
+          ? word.toUpperCase()
+          : word;
+    const weight = isPunchHighlight ? (isActive ? 900 : 700) : visualSpec.fontWeight;
+    const scale = isMultiPop
+      ? visualSpec.activeScale
+      : useDualStyling
+        ? isActive
+          ? visualSpec.activeScale
+          : visualSpec.restingScale
+        : 1;
+    return { text, isActive, weight, scale };
+  });
 
-  type WordToken = { text: string; isActive: boolean };
-  const lines: WordToken[][] = [];
-  let currentLine: WordToken[] = [];
-
-  for (const token of indexedWords) {
-    const candidateText = [...currentLine.map((w) => w.text), token.text].join(' ');
-    if (ctx.measureText(candidateText).width > maxLineWidth && currentLine.length > 0) {
-      lines.push(currentLine);
-      currentLine = [token];
-    } else {
-      currentLine.push(token);
+  type WordToken = { text: string; isActive: boolean; weight: number; scale: number };
+  const measureTokenWidth = (baseSize: number, token: WordToken) => {
+    ctx.font = buildCanvasFont(baseSize, token.weight);
+    return ctx.measureText(token.text).width * token.scale;
+  };
+  const spaceMeasure = (baseSize: number) => {
+    ctx.font = buildCanvasFont(baseSize);
+    return ctx.measureText(' ').width * (isPunchHighlight ? 1.3 : 1.15);
+  };
+  const wrapWithFontSize = (size: number): WordToken[][] => {
+    const sp = spaceMeasure(size);
+    const wrapped: WordToken[][] = [];
+    let currentLine: WordToken[] = [];
+    let currentWidth = 0;
+    for (const token of indexedWords) {
+      const tokenW = measureTokenWidth(size, token);
+      const nextWidth = currentLine.length === 0 ? tokenW : currentWidth + sp + tokenW;
+      if (nextWidth > maxLineWidth && currentLine.length > 0) {
+        wrapped.push(currentLine);
+        currentLine = [token];
+        currentWidth = tokenW;
+      } else {
+        currentLine.push(token);
+        currentWidth = nextWidth;
+      }
     }
-  }
-  if (currentLine.length > 0) lines.push(currentLine);
+    if (currentLine.length > 0) wrapped.push(currentLine);
+    return wrapped;
+  };
 
-  const lineHeight = scaledFontSize * 1.32;
-  const totalHeight = lines.length * lineHeight;
+  let lines = wrapWithFontSize(scaledFontSize);
+  for (let step = 0; step < 4 && lines.length > 2 && scaledFontSize > 16; step++) {
+    scaledFontSize = Math.max(16, Math.floor(scaledFontSize * 0.86));
+    lines = wrapWithFontSize(scaledFontSize);
+  }
+  ctx.font = buildCanvasFont(scaledFontSize);
+
+  const showVisualStrip = Boolean(contextVisual && !contextVisual.textAlreadyHasEmoji);
+  const visualStripHeight = showVisualStrip ? scaledFontSize * 1.24 : 0;
+
+  const lineHeight = scaledFontSize * visualSpec.lineHeight;
+  const textBlockHeight = lines.length * lineHeight;
 
   let blockCenterY: number;
   if (position === 'top') {
-    blockCenterY = canvasHeight * 0.12 + totalHeight / 2;
+    blockCenterY = canvasHeight * 0.1 + visualStripHeight + textBlockHeight / 2;
   } else if (position === 'middle') {
-    blockCenterY = canvasHeight * 0.5;
+    blockCenterY = canvasHeight * 0.5 + visualStripHeight * 0.35;
   } else {
-    blockCenterY = canvasHeight * 0.86 - totalHeight / 2;
+    blockCenterY = canvasHeight * 0.84 - textBlockHeight / 2;
   }
 
-  const startY = blockCenterY - totalHeight / 2;
-  const spaceWidth = ctx.measureText(' ').width;
-  const outlineWidth = Math.max(3, scaledFontSize * 0.16);
+  // Clamp vertically so text + context emoji NEVER leaves top or bottom edge of the video frame
+  const minCenterY = canvasHeight * 0.06 + visualStripHeight + textBlockHeight / 2;
+  const maxCenterY = canvasHeight * 0.92 - textBlockHeight / 2;
+  if (minCenterY <= maxCenterY) {
+    blockCenterY = Math.max(minCenterY, Math.min(maxCenterY, blockCenterY));
+  }
+
+  const startY = blockCenterY - textBlockHeight / 2;
+  const spaceWidth = spaceMeasure(scaledFontSize);
+  const outlineWidth = Math.max(
+    visualSpec.minStrokePx + 1,
+    scaledFontSize * visualSpec.strokeRatio,
+  );
+
+  // Draw context-matched emoji cleanly above active chunk with subtle smooth pop-in animation
+  if (contextVisual && !contextVisual.textAlreadyHasEmoji) {
+    const emojiFontSize = Math.round(scaledFontSize * 1.18);
+    const cueStart =
+      typeof startSecondsOverride === 'number' && Number.isFinite(startSecondsOverride)
+        ? startSecondsOverride
+        : 0;
+    const elapsedInCue = Math.max(
+      0,
+      currentTimeSeconds + getAdaptiveCaptionLeadSeconds(1) - cueStart,
+    );
+    const popProgress = Math.min(1, elapsedInCue / 0.18);
+    const popScale =
+      popProgress < 0.7
+        ? 0.74 + (popProgress / 0.7) * 0.32
+        : 1.06 - ((popProgress - 0.7) / 0.3) * 0.06;
+    const popOffsetY = (1 - popProgress) * scaledFontSize * 0.18;
+    const stripY = startY - scaledFontSize * 0.68 + popOffsetY;
+
+    ctx.save();
+    ctx.translate(canvasWidth / 2, stripY);
+    ctx.scale(popScale, popScale);
+    ctx.globalAlpha = Math.min(1, 0.2 + popProgress * 0.8);
+    ctx.font = `600 ${emojiFontSize}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+    ctx.shadowBlur = Math.round(scaledFontSize * 0.28);
+    ctx.shadowOffsetY = Math.round(scaledFontSize * 0.08);
+    ctx.fillText(contextVisual.emoji, 0, 0);
+    ctx.restore();
+  }
 
   lines.forEach((lineTokens, idx) => {
     const y = startY + idx * lineHeight + lineHeight / 2;
     const lineText = lineTokens.map((t) => t.text).join(' ');
     const lineMetrics = ctx.measureText(lineText);
 
-    // Draw optional background box ONLY when user explicitly toggles Background Box ON
-    if (showBackgroundBox) {
+    // Draw background box STRICTLY ONLY when settings.showBackgroundBox === true
+    if (showBackgroundBox === true) {
       const padX = scaledFontSize * 0.42;
       const padY = scaledFontSize * 0.2;
       const boxW = lineMetrics.width + padX * 2;
@@ -117,7 +260,7 @@ export function drawCaptionOnCanvas(
       ctx.shadowOffsetY = 0;
     }
 
-    const tokenWidths = lineTokens.map((t) => ctx.measureText(t.text).width);
+    const tokenWidths = lineTokens.map((t) => measureTokenWidth(scaledFontSize, t));
     const totalLineWidth =
       tokenWidths.reduce((sum, w) => sum + w, 0) +
       Math.max(0, lineTokens.length - 1) * spaceWidth;
@@ -128,25 +271,59 @@ export function drawCaptionOnCanvas(
       const wordCenterX = cursorX + wWidth / 2;
 
       ctx.save();
+      ctx.font = buildCanvasFont(scaledFontSize, token.weight);
       ctx.translate(wordCenterX, y);
-      if (token.isActive) {
-        ctx.scale(1.06, 1.06);
+      if (token.scale !== 1) {
+        ctx.scale(token.scale, token.scale);
+      }
+      if (!isMultiPop && useDualStyling && !token.isActive) {
+        ctx.globalAlpha = wordPalette.restingOpacity;
       }
 
-      // Crisp dark black outline + soft drop shadow behind text fill
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.92)';
-      ctx.shadowBlur = Math.round(scaledFontSize * 0.24);
-      ctx.shadowOffsetY = Math.round(scaledFontSize * 0.08);
+      // Subtle drop shadow + crisp black outline matching style's stroke weight
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.88)';
+      ctx.shadowBlur = Math.round(scaledFontSize * visualSpec.shadowBlurRatio);
+      ctx.shadowOffsetY = Math.round(scaledFontSize * 0.11);
       ctx.lineWidth = outlineWidth;
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
       ctx.strokeStyle = '#000000';
       ctx.strokeText(token.text, 0, 0);
 
-      ctx.shadowColor = 'transparent';
-      ctx.shadowBlur = 0;
-      ctx.shadowOffsetY = 0;
-      ctx.fillStyle = textColor;
+      // Tight high-contrast contact shadow or luminous neon bloom behind crisp fill
+      const resolvedGlow = isMultiPop
+        ? multiPopSwatch.glow
+        : token.isActive || visualSpec.neonBloom
+          ? wordPalette.activeGlow
+          : 'rgba(0, 0, 0, 0.94)';
+      const resolvedFill = isMultiPop
+        ? multiPopSwatch.color
+        : useDualStyling
+          ? token.isActive
+            ? wordPalette.activeColor
+            : wordPalette.restingColor
+          : textColor;
+      ctx.shadowColor = resolvedGlow;
+      ctx.shadowBlur =
+        isMultiPop || token.isActive || visualSpec.neonBloom
+          ? Math.round(
+              scaledFontSize *
+                (isPunchHighlight && token.isActive
+                  ? 0.66
+                  : settings.style === 'slant_cyan'
+                    ? token.isActive
+                      ? 0.6
+                      : 0.36
+                    : visualSpec.neonBloom
+                      ? 0.48
+                      : 0.34),
+            )
+          : Math.round(scaledFontSize * 0.14);
+      ctx.shadowOffsetY =
+        isMultiPop || token.isActive || visualSpec.neonBloom
+          ? 0
+          : Math.round(scaledFontSize * 0.06);
+      ctx.fillStyle = resolvedFill;
       ctx.fillText(token.text, 0, 0);
       ctx.restore();
 
@@ -214,6 +391,25 @@ export async function exportCaptionedVideo(
     video.addEventListener('error', onErr);
     video.load();
   });
+
+  if (typeof document !== 'undefined' && 'fonts' in document) {
+    try {
+      await Promise.race([
+        Promise.all([
+          document.fonts.load('600 32px Montserrat'),
+          document.fonts.load('700 32px Montserrat'),
+          document.fonts.load('900 32px Montserrat'),
+          document.fonts.load('italic 900 32px Montserrat'),
+          document.fonts.load('400 32px Anton'),
+          document.fonts.load('800 32px "Bricolage Grotesque"'),
+          document.fonts.load('700 32px Poppins'),
+        ]),
+        new Promise((r) => setTimeout(r, 800)),
+      ]);
+    } catch {
+      // Proceed cleanly with fallback display font if font preload fails
+    }
+  }
 
   const rawW = video.videoWidth || 720;
   const rawH = video.videoHeight || 1280;
@@ -325,10 +521,35 @@ export async function exportCaptionedVideo(
       reject(new Error('Failed while recording captioned video.'));
     };
 
+    const drawSourceFrame = () => {
+      if ('filter' in ctx) {
+        ctx.filter = settings.videoEnhance ? VIDEO_ENHANCE_FILTER : 'none';
+      }
+      ctx.drawImage(video, 0, 0, width, height);
+      if ('filter' in ctx) {
+        ctx.filter = 'none';
+      }
+    };
+
+    const exportCues = normalizeCuesToDuration(cues, duration);
+    const contextVisualsByIndex = settings.showContextVisuals
+      ? selectContextVisualsForCues(exportCues)
+      : [];
+    const cueWordOffsets: number[] = [];
+    let runningWordCount = 0;
+    for (const cue of exportCues) {
+      cueWordOffsets.push(runningWordCount);
+      runningWordCount += cue.text.trim().split(/\s+/).filter(Boolean).length;
+    }
+
     const renderFrame = () => {
       if (finished) return;
-      ctx.drawImage(video, 0, 0, width, height);
-      const active = findActiveCaptionCue(cues, video.currentTime);
+      const renderTime = Math.max(
+        0,
+        Number.isFinite(video.currentTime) ? video.currentTime : 0,
+      );
+      drawSourceFrame();
+      const active = findActiveCaptionCue(exportCues, renderTime, true, 1);
       if (active) {
         drawCaptionOnCanvas(
           ctx,
@@ -336,13 +557,18 @@ export async function exportCaptionedVideo(
           height,
           active.cue,
           settings,
-          video.currentTime,
+          renderTime,
+          active.effectiveEndSeconds,
+          active.startSeconds,
+          settings.showContextVisuals ? (contextVisualsByIndex[active.index] ?? null) : null,
+          cueWordOffsets[active.index] ?? 0,
+          active.index,
         );
       }
-      const pct = Math.min(99, Math.round((video.currentTime / duration) * 100));
+      const pct = Math.min(99, Math.round((renderTime / duration) * 100));
       onProgress?.(pct);
 
-      if (video.ended || video.currentTime >= duration - 0.03) {
+      if (video.ended || renderTime >= duration - 0.03) {
         if (recorder.state !== 'inactive') {
           recorder.stop();
         }
@@ -351,26 +577,48 @@ export async function exportCaptionedVideo(
       rafId = requestAnimationFrame(renderFrame);
     };
 
+    video.defaultPlaybackRate = 1;
+    video.playbackRate = 1;
     video.currentTime = 0;
     video.onended = () => {
       if (!finished && recorder.state !== 'inactive') {
-        ctx.drawImage(video, 0, 0, width, height);
-        const active = findActiveCaptionCue(cues, duration);
+        drawSourceFrame();
+        const active = findActiveCaptionCue(exportCues, duration, true, 1);
         if (active) {
-          drawCaptionOnCanvas(ctx, width, height, active.cue, settings, duration);
+          drawCaptionOnCanvas(
+            ctx,
+            width,
+            height,
+            active.cue,
+            settings,
+            duration,
+            active.effectiveEndSeconds,
+            active.startSeconds,
+            settings.showContextVisuals ? (contextVisualsByIndex[active.index] ?? null) : null,
+            cueWordOffsets[active.index] ?? 0,
+            active.index,
+          );
         }
         recorder.stop();
       }
     };
 
-    recorder.start(250);
+    const startSyncedRecording = () => {
+      if (finished) return;
+      drawSourceFrame();
+      if (recorder.state === 'inactive') {
+        recorder.start(250);
+      }
+      rafId = requestAnimationFrame(renderFrame);
+    };
+
     void video
       .play()
       .then(() => {
         if (audioCtx && audioCtx.state === 'suspended') {
           void audioCtx.resume().catch(() => undefined);
         }
-        rafId = requestAnimationFrame(renderFrame);
+        startSyncedRecording();
       })
       .catch(() => {
         // Retry muted playback if unmuted playback was blocked
@@ -378,7 +626,7 @@ export async function exportCaptionedVideo(
         void video
           .play()
           .then(() => {
-            rafId = requestAnimationFrame(renderFrame);
+            startSyncedRecording();
           })
           .catch((playErr) => {
             if (!finished) {

@@ -1,30 +1,43 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
   Copy,
   Download,
   Film,
+  Gauge,
   Loader2,
   Palette,
   Play,
+  Smile,
   Sparkles,
   Square,
   Subtitles,
   Type as TypeIcon,
   Video,
+  Wand2,
   X,
 } from 'lucide-react';
 import { AutoCaptionCue } from '../types/creator';
+import { selectContextVisualsForCues } from '../utils/captionContextVisuals';
 import {
+  ActiveCaptionMatch,
   BRIGHT_COLOR_SWATCHES,
   DEFAULT_VIDEO_CAPTION_SETTINGS,
   findActiveCaptionCue,
+  getCaptionStyleVisualSpec,
+  getDefaultFocusWordIndex,
   getWordByWordCueState,
+  MULTI_POP_PALETTE,
+  normalizeCuesToDuration,
   parseTimestampToSeconds,
+  remapWordTimings,
+  resolveCaptionWordColors,
   VIDEO_CAPTION_STYLES,
+  VIDEO_ENHANCE_FILTER,
   VideoCaptionPosition,
   VideoCaptionSettings,
+  WordByWordCueState,
 } from '../utils/videoCaptionConfig';
 import { exportCaptionedVideo } from '../utils/videoExporter';
 
@@ -33,6 +46,16 @@ interface AutoCaptionsProps {
   cues: AutoCaptionCue[];
   onUpdateCues: (updatedCues: AutoCaptionCue[]) => void;
 }
+
+type PlaybackSyncMode = 'auto' | 1 | 1.5 | 2 | 3;
+
+const PLAYBACK_SYNC_OPTIONS: Array<{ value: PlaybackSyncMode; label: string }> = [
+  { value: 'auto', label: 'Auto Sync' },
+  { value: 1, label: '1x' },
+  { value: 1.5, label: '1.5x' },
+  { value: 2, label: '2x' },
+  { value: 3, label: '3x' },
+];
 
 function toSrtTimestamp(raw: string): string {
   const cleaned = raw.trim().replace(',', '.');
@@ -85,13 +108,24 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
   const [settings, setSettings] = useState<VideoCaptionSettings>(
     DEFAULT_VIDEO_CAPTION_SETTINGS,
   );
-  const [currentTime, setCurrentTime] = useState(0);
+  const [playbackSyncMode, setPlaybackSyncMode] = useState<PlaybackSyncMode>('auto');
+  const prevSyncModeRef = useRef<PlaybackSyncMode>('auto');
+  const [snapshot, setSnapshot] = useState<{
+    time: number;
+    playbackRate: number;
+    match: ActiveCaptionMatch | null;
+    wordState: WordByWordCueState | null;
+  }>({ time: 0, playbackRate: 1, match: null, wordState: null });
   const [isPlaying, setIsPlaying] = useState(false);
+  const [videoDuration, setVideoDuration] = useState<number>(0);
   const [videoDimensions, setVideoDimensions] = useState<{ width: number; height: number }>({
     width: 720,
     height: 1280,
   });
-  const [previewHeight, setPreviewHeight] = useState(420);
+  const [previewSize, setPreviewSize] = useState<{ width: number; height: number }>({
+    width: 250,
+    height: 420,
+  });
 
   const [copiedAll, setCopiedAll] = useState(false);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
@@ -100,85 +134,311 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
   const [exportProgress, setExportProgress] = useState(0);
   const [exportError, setExportError] = useState<string | null>(null);
   const [exportDone, setExportDone] = useState(false);
+  const [generatedVideo, setGeneratedVideo] = useState<{
+    url: string;
+    filename: string;
+  } | null>(null);
+  const [isGeneratedDirty, setIsGeneratedDirty] = useState(false);
+  const generatedUrlRef = useRef<string | null>(null);
 
-  // Keep previewHeight synced with actual rendered video container height for exact font scaling
+  const showingGeneratedVideo = Boolean(generatedVideo && !isGeneratedDirty);
+  const activePlayerUrl = showingGeneratedVideo ? generatedVideo!.url : videoUrl;
+
+  const updateSettings = (
+    updater: (prev: VideoCaptionSettings) => VideoCaptionSettings,
+  ) => {
+    setSettings(updater);
+    if (generatedVideo) {
+      setIsGeneratedDirty(true);
+    }
+  };
+
+  // Keep previewSize synced with actual rendered video container dimensions for exact 1-2 line font scaling
   useEffect(() => {
     const el = previewBoxRef.current;
     if (!el) return;
 
-    const updateHeight = () => {
+    const updateSize = () => {
       const rect = el.getBoundingClientRect();
-      if (rect.height > 40) {
-        setPreviewHeight(rect.height);
+      if (rect.height > 40 && rect.width > 40) {
+        setPreviewSize({ width: rect.width, height: rect.height });
       }
     };
-    updateHeight();
+    updateSize();
 
     if (typeof ResizeObserver !== 'undefined') {
-      const observer = new ResizeObserver(updateHeight);
+      const observer = new ResizeObserver(updateSize);
       observer.observe(el);
       return () => observer.disconnect();
     }
-    window.addEventListener('resize', updateHeight);
-    return () => window.removeEventListener('resize', updateHeight);
+    window.addEventListener('resize', updateSize);
+    return () => window.removeEventListener('resize', updateSize);
   }, [videoUrl, videoDimensions]);
 
-  // Smooth 60fps time sync while video plays so word-by-word captions track audio tightly
+  const normalizedCues = useMemo(
+    () => (videoDuration > 0.3 ? normalizeCuesToDuration(cues, videoDuration) : cues),
+    [cues, videoDuration],
+  );
+
+  const computeSnapshot = useCallback(
+    (rawTime: number, playing: boolean, playbackRate = 1) => {
+      const safeTime = Math.max(0, Number.isFinite(rawTime) ? rawTime : 0);
+      const safeRate =
+        Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
+      const match = findActiveCaptionCue(normalizedCues, safeTime, playing, safeRate);
+      if (!match) {
+        return { time: safeTime, playbackRate: safeRate, match: null, wordState: null };
+      }
+      const wordState = getWordByWordCueState(
+        match.cue,
+        safeTime,
+        settings.wordByWord,
+        !playing && safeTime < match.startSeconds,
+        match.effectiveEndSeconds,
+        match.startSeconds,
+        safeRate,
+      );
+      return {
+        time: safeTime,
+        playbackRate: safeRate,
+        match,
+        wordState,
+      };
+    },
+    [normalizedCues, settings.wordByWord],
+  );
+
+  // Single source of truth: read currentTime, playbackRate & playback state directly from the <video> element
+  const syncFromVideoElement = useCallback(
+    (videoEl: HTMLVideoElement | null, forceCommit = false) => {
+      if (!videoEl) {
+        const fallbackRate = playbackSyncMode === 'auto' ? 1 : playbackSyncMode;
+        setSnapshot(computeSnapshot(0, false, fallbackRate));
+        return;
+      }
+
+      const rawTime = Math.max(
+        0,
+        Number.isFinite(videoEl.currentTime) ? videoEl.currentTime : 0,
+      );
+      const rate =
+        Number.isFinite(videoEl.playbackRate) && videoEl.playbackRate > 0
+          ? videoEl.playbackRate
+          : 1;
+      const playing = !videoEl.paused && !videoEl.ended;
+      const nextSnap = computeSnapshot(rawTime, playing, rate);
+
+      setSnapshot((prev) => {
+        if (!forceCommit && !videoEl.seeking && playing) {
+          const sameRate = Math.abs(prev.playbackRate - nextSnap.playbackRate) < 0.01;
+          const sameCue = (prev.match?.index ?? -1) === (nextSnap.match?.index ?? -1);
+          const sameCount =
+            (prev.wordState?.visibleWords.length ?? 0) ===
+            (nextSnap.wordState?.visibleWords.length ?? 0);
+          const sameWord =
+            (prev.wordState?.activeWordIndex ?? -1) ===
+            (nextSnap.wordState?.activeWordIndex ?? -1);
+          if (sameRate && sameCue && sameCount && sameWord) {
+            return prev;
+          }
+        }
+        return nextSnap;
+      });
+    },
+    [computeSnapshot, playbackSyncMode],
+  );
+
+  // Hard-lock captions to video.currentTime on every rAF & decoded video frame callback
   useEffect(() => {
     if (!isPlaying) return;
+    const v = videoRef.current as
+      | (HTMLVideoElement & {
+          requestVideoFrameCallback?: (cb: () => void) => number;
+          cancelVideoFrameCallback?: (id: number) => void;
+        })
+      | null;
+    if (!v) return;
+
     let rafId = 0;
-    const tick = () => {
-      if (videoRef.current) {
-        setCurrentTime(videoRef.current.currentTime);
-      }
-      rafId = requestAnimationFrame(tick);
+    let vfcId: number | null = null;
+    let cancelled = false;
+
+    const tickRaf = () => {
+      if (cancelled) return;
+      syncFromVideoElement(v, false);
+      rafId = requestAnimationFrame(tickRaf);
     };
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [isPlaying]);
+    rafId = requestAnimationFrame(tickRaf);
+
+    const tickVfc = () => {
+      if (cancelled) return;
+      syncFromVideoElement(v, false);
+      if (typeof v.requestVideoFrameCallback === 'function') {
+        vfcId = v.requestVideoFrameCallback(tickVfc);
+      }
+    };
+    if (typeof v.requestVideoFrameCallback === 'function') {
+      vfcId = v.requestVideoFrameCallback(tickVfc);
+    }
+
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+      if (vfcId !== null && typeof v.cancelVideoFrameCallback === 'function') {
+        v.cancelVideoFrameCallback(vfcId);
+      }
+    };
+  }, [isPlaying, syncFromVideoElement]);
+
+  useEffect(() => {
+    const v = videoRef.current;
+    const prevMode = prevSyncModeRef.current;
+    prevSyncModeRef.current = playbackSyncMode;
+
+    if (v) {
+      if (playbackSyncMode !== 'auto') {
+        if (Math.abs(v.playbackRate - playbackSyncMode) > 0.01) {
+          v.playbackRate = playbackSyncMode;
+        }
+      } else if (prevMode !== 'auto') {
+        v.playbackRate = 1;
+      }
+    }
+    syncFromVideoElement(v, true);
+  }, [playbackSyncMode, activePlayerUrl, syncFromVideoElement]);
+
+  useEffect(() => {
+    // Clear previous generated captioned video if source video changes
+    if (generatedUrlRef.current) {
+      URL.revokeObjectURL(generatedUrlRef.current);
+      generatedUrlRef.current = null;
+    }
+    setGeneratedVideo(null);
+    setIsGeneratedDirty(false);
+    setIsPlaying(false);
+    setVideoDuration(0);
+    setPlaybackSyncMode('auto');
+    setSnapshot({ time: 0, playbackRate: 1, match: null, wordState: null });
+  }, [videoUrl]);
 
   useEffect(() => {
     return () => {
       exportAbortRef.current?.abort();
+      if (generatedUrlRef.current) {
+        URL.revokeObjectURL(generatedUrlRef.current);
+        generatedUrlRef.current = null;
+      }
     };
   }, []);
 
-  const activeMatch = findActiveCaptionCue(cues, currentTime);
+  const activeMatch = snapshot.match;
   const activeCueIndex = activeMatch?.index ?? 0;
-  const wordState = activeMatch
-    ? getWordByWordCueState(
-        activeMatch.cue,
-        currentTime,
-        settings.wordByWord,
-        !isPlaying && currentTime <= 0.08,
-      )
-    : null;
+  const wordState = snapshot.wordState;
 
-  const scaledPreviewFontSize = Math.max(
-    12,
-    Math.round(previewHeight * (settings.fontSize / 480)),
+  const cueWordOffsets = useMemo(() => {
+    const offsets: number[] = [];
+    let running = 0;
+    for (const cue of normalizedCues) {
+      offsets.push(running);
+      running += cue.text.trim().split(/\s+/).filter(Boolean).length;
+    }
+    return offsets;
+  }, [normalizedCues]);
+
+  const isMultiPop = settings.style === 'multi_pop';
+  const isPausedBeforeCueStart =
+    !isPlaying && activeMatch !== null && snapshot.time < activeMatch.startSeconds;
+  const activeMultiWordIdx =
+    wordState && wordState.words.length > 0
+      ? settings.wordByWord
+        ? isPausedBeforeCueStart
+          ? 0
+          : Math.max(0, Math.min(wordState.words.length - 1, wordState.activeWordIndex))
+        : 0
+      : 0;
+  const displayWords = useMemo(() => {
+    if (!wordState) return [];
+    if (!isMultiPop) return wordState.visibleWords;
+    if (wordState.words.length === 0) return [];
+    return settings.wordByWord
+      ? [wordState.words[activeMultiWordIdx]]
+      : wordState.words.slice(0, 2);
+  }, [wordState, isMultiPop, settings.wordByWord, activeMultiWordIdx]);
+
+  const multiPopStepIndex = settings.wordByWord
+    ? (cueWordOffsets[activeCueIndex] ?? 0) + activeMultiWordIdx
+    : activeCueIndex;
+  const multiPopSwatch = MULTI_POP_PALETTE[multiPopStepIndex % MULTI_POP_PALETTE.length];
+
+  const contextVisualsByIndex = useMemo(
+    () => (settings.showContextVisuals ? selectContextVisualsForCues(normalizedCues) : []),
+    [normalizedCues, settings.showContextVisuals],
   );
-  const strokeWidthPx = Math.max(2, Math.round(scaledPreviewFontSize * 0.14));
+
+  const contextVisual =
+    activeMatch && settings.showContextVisuals
+      ? (contextVisualsByIndex[activeMatch.index] ?? null)
+      : null;
+
+  const visualSpec = getCaptionStyleVisualSpec(settings.style);
+  const baseScaledFontSize = Math.max(
+    14,
+    Math.round(previewSize.height * (settings.fontSize / 480) * visualSpec.sizeMultiplier),
+  );
+  const scaledPreviewFontSize = (() => {
+    const textLen = isMultiPop
+      ? displayWords.join(' ').trim().length
+      : (activeMatch?.cue.text.trim().length ?? 0);
+    if (textLen === 0) return baseScaledFontSize;
+    const widthFactor = settings.style === 'royal_violet' ? 0.5 : 0.65;
+    const charsPerLine = Math.max(7, (previewSize.width * 0.86) / (baseScaledFontSize * widthFactor));
+    const twoLineCharBudget = charsPerLine * 1.85;
+    if (textLen <= twoLineCharBudget) return baseScaledFontSize;
+    const fitRatio = Math.sqrt(twoLineCharBudget / textLen);
+    return Math.max(14, Math.floor(baseScaledFontSize * Math.min(1, fitRatio)));
+  })();
+  const strokeWidthPx = Math.max(
+    visualSpec.minStrokePx,
+    Math.round(scaledPreviewFontSize * visualSpec.strokeRatio),
+  );
+  const wordPalette = resolveCaptionWordColors(settings);
 
   const handleSeekToCue = (cue: AutoCaptionCue) => {
     const sec = parseTimestampToSeconds(cue.start_time);
-    const targetSec = Math.max(0, sec + 0.05);
-    setCurrentTime(targetSec);
+    const targetSec = Math.max(0, sec);
     if (videoRef.current) {
       videoRef.current.currentTime = targetSec;
+      const rate =
+        Number.isFinite(videoRef.current.playbackRate) && videoRef.current.playbackRate > 0
+          ? videoRef.current.playbackRate
+          : 1;
+      const playing = !videoRef.current.paused && !videoRef.current.ended;
+      setSnapshot(computeSnapshot(targetSec, playing, rate));
+    } else {
+      setSnapshot(computeSnapshot(targetSec, false, playbackSyncMode === 'auto' ? 1 : playbackSyncMode));
     }
   };
 
   const handleEditCueText = (index: number, nextText: string) => {
-    const updated = cues.map((cue, idx) =>
-      idx === index ? { ...cue, text: nextText } : cue,
-    );
+    const updated = normalizedCues.map((cue, idx) => {
+      if (idx !== index) return cue;
+      const startSec = parseTimestampToSeconds(cue.start_time);
+      const endSec = parseTimestampToSeconds(cue.end_time);
+      return {
+        ...cue,
+        text: nextText,
+        words: remapWordTimings(nextText, startSec, endSec),
+      };
+    });
+    if (generatedVideo) {
+      setIsGeneratedDirty(true);
+    }
     onUpdateCues(updated);
   };
 
   const handleCopyAll = async () => {
-    if (cues.length === 0) return;
-    const allLines = cues.map((cue) => cue.text.trim()).filter(Boolean).join('\n');
+    if (normalizedCues.length === 0) return;
+    const allLines = normalizedCues.map((cue) => cue.text.trim()).filter(Boolean).join('\n');
     await navigator.clipboard.writeText(allLines);
     setCopiedAll(true);
     setTimeout(() => setCopiedAll(false), 1600);
@@ -191,8 +451,8 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
   };
 
   const handleDownloadSrt = () => {
-    if (cues.length === 0) return;
-    const srtText = buildSrtContent(cues);
+    if (normalizedCues.length === 0) return;
+    const srtText = buildSrtContent(normalizedCues);
     const blob = new Blob([srtText], { type: 'application/x-subrip;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -204,8 +464,26 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
     URL.revokeObjectURL(url);
   };
 
+  const triggerBlobDownload = (url: string, filename: string) => {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
   const handleExportCaptionedVideo = async () => {
     if (!videoUrl || cues.length === 0 || exporting) return;
+
+    // If an up-to-date generated captioned video already exists, download directly from it
+    if (generatedVideo && !isGeneratedDirty) {
+      triggerBlobDownload(generatedVideo.url, generatedVideo.filename);
+      setExportDone(true);
+      setTimeout(() => setExportDone(false), 2500);
+      return;
+    }
+
     setExportError(null);
     setExportDone(false);
     setExporting(true);
@@ -217,20 +495,24 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
     try {
       const { blob, filename } = await exportCaptionedVideo({
         videoUrl,
-        cues,
+        cues: normalizedCues,
         settings,
         onProgress: (pct) => setExportProgress(pct),
         signal: controller.signal,
       });
 
-      const downloadUrl = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = downloadUrl;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      setTimeout(() => URL.revokeObjectURL(downloadUrl), 4000);
+      const nextGeneratedUrl = URL.createObjectURL(blob);
+      if (generatedUrlRef.current) {
+        URL.revokeObjectURL(generatedUrlRef.current);
+      }
+      generatedUrlRef.current = nextGeneratedUrl;
+
+      setGeneratedVideo({ url: nextGeneratedUrl, filename });
+      setIsGeneratedDirty(false);
+      setIsPlaying(false);
+      setSnapshot(computeSnapshot(0, false, 1));
+
+      triggerBlobDownload(nextGeneratedUrl, filename);
       setExportDone(true);
       setTimeout(() => setExportDone(false), 3000);
     } catch (err) {
@@ -253,24 +535,34 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
 
   const baseOverlayTextStyle: React.CSSProperties = {
     fontSize: `${scaledPreviewFontSize}px`,
-    lineHeight: 1.24,
-    fontWeight: 800,
-    letterSpacing: '-0.01em',
+    lineHeight: visualSpec.lineHeight,
+    fontWeight: visualSpec.fontWeight,
+    fontStyle: visualSpec.fontStyle,
+    textTransform: visualSpec.uppercase ? 'uppercase' : 'none',
+    letterSpacing: visualSpec.letterSpacing,
     color: settings.textColor,
-    fontFamily: '"Bricolage Grotesque", "Noto Sans Devanagari", system-ui, sans-serif',
+    fontFamily: visualSpec.fontFamily,
     paintOrder: 'stroke fill',
     WebkitTextStroke: `${strokeWidthPx}px #000000`,
-    textShadow: '0 3px 10px rgba(0,0,0,0.92), 0 1px 3px rgba(0,0,0,0.95)',
+    textShadow: visualSpec.neonBloom
+      ? `0 2px 4px rgba(0,0,0,0.94), 0 0 16px ${wordPalette.activeGlow}`
+      : '0 3px 4px rgba(0,0,0,0.96), 0 6px 14px rgba(0,0,0,0.68)',
   };
 
-  const boxContainerStyle: React.CSSProperties | undefined = settings.showBackgroundBox
+  // Explicit box style reset so toggling OFF guarantees zero residual box on any segment
+  const boxContainerStyle: React.CSSProperties = settings.showBackgroundBox
     ? {
         backgroundColor: settings.highlightColor,
         padding: `${Math.max(4, Math.round(scaledPreviewFontSize * 0.16))}px ${Math.max(10, Math.round(scaledPreviewFontSize * 0.4))}px`,
         borderRadius: `${Math.round(scaledPreviewFontSize * 0.24)}px`,
         boxShadow: '0 4px 14px rgba(0,0,0,0.42)',
       }
-    : undefined;
+    : {
+        backgroundColor: 'transparent',
+        padding: 0,
+        borderRadius: 0,
+        boxShadow: 'none',
+      };
 
   return (
     <section id="auto-captions" className="scroll-mt-20">
@@ -280,7 +572,7 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
             Auto Captions Studio
           </h2>
           <p className="mt-1 text-sm text-slate-600">
-            Word-by-word viral captions synced directly to your spoken audio, with clean box-free Bold Green text and instant .SRT & video export.
+            Word-by-word verbatim captions synced directly to your spoken audio, with clean box-free Bold Green text, context visuals, and instant .SRT & video export.
           </p>
         </div>
         <span className="text-xs font-mono tabular-nums text-slate-500">
@@ -292,22 +584,24 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
         {/* Left Column: Live Video Player + Customization Panel Directly Below */}
         <div className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-5 space-y-5">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-medium text-slate-600">
-              <Play className="h-3.5 w-3.5 text-orange-600" aria-hidden="true" />
-              <span className="font-mono tabular-nums">
-                {activeMatch
-                  ? `Line ${String(activeCueIndex + 1).padStart(2, '0')} · ${activeMatch.cue.start_time} → ${activeMatch.cue.end_time}`
-                  : 'Live Caption Preview'}
+            <div className="flex items-center gap-2 text-xs font-medium text-slate-600 min-w-0">
+              <Play className="h-3.5 w-3.5 shrink-0 text-orange-600" aria-hidden="true" />
+              <span className="truncate font-mono tabular-nums">
+                {showingGeneratedVideo
+                  ? 'Final Captioned Video Ready'
+                  : activeMatch
+                    ? `Line ${String(activeCueIndex + 1).padStart(2, '0')} · ${activeMatch.cue.start_time} → ${activeMatch.cue.end_time}`
+                    : 'Live Caption Preview'}
               </span>
             </div>
-            <span className="text-[11px] font-mono tabular-nums text-slate-400">
+            <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0">
               {videoDimensions.width}×{videoDimensions.height}
             </span>
           </div>
 
-          {/* Video Player with Synced Box-Free Word-by-Word Overlay */}
+          {/* Single Primary Video Player (replaces source directly with generated captioned video once exported) */}
           <div className="flex justify-center rounded-lg bg-slate-950 p-3">
-            {videoUrl ? (
+            {activePlayerUrl ? (
               <div
                 ref={previewBoxRef}
                 className={`relative overflow-hidden rounded-md bg-black ${
@@ -317,8 +611,9 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
                 }`}
               >
                 <video
+                  key={activePlayerUrl}
                   ref={videoRef}
-                  src={videoUrl}
+                  src={activePlayerUrl}
                   controls
                   playsInline
                   onLoadedMetadata={(e) => {
@@ -326,48 +621,164 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
                     if (v.videoWidth && v.videoHeight) {
                       setVideoDimensions({ width: v.videoWidth, height: v.videoHeight });
                     }
+                    if (Number.isFinite(v.duration) && v.duration > 0.3) {
+                      setVideoDuration(v.duration);
+                    }
+                    if (playbackSyncMode !== 'auto') {
+                      v.playbackRate = playbackSyncMode;
+                    }
+                    syncFromVideoElement(v, true);
                   }}
-                  onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-                  onSeeked={(e) => setCurrentTime(e.currentTarget.currentTime)}
-                  onPlay={() => setIsPlaying(true)}
-                  onPause={() => setIsPlaying(false)}
-                  onEnded={() => setIsPlaying(false)}
-                  className="h-full w-full object-contain"
+                  onTimeUpdate={(e) => {
+                    syncFromVideoElement(e.currentTarget, e.currentTarget.paused || e.currentTarget.seeking);
+                  }}
+                  onRateChange={(e) => {
+                    syncFromVideoElement(e.currentTarget, true);
+                  }}
+                  onSeeking={(e) => {
+                    syncFromVideoElement(e.currentTarget, true);
+                  }}
+                  onSeeked={(e) => {
+                    syncFromVideoElement(e.currentTarget, true);
+                  }}
+                  onPlay={(e) => {
+                    const v = e.currentTarget;
+                    if (v.ended || (Number.isFinite(v.duration) && v.duration > 0.3 && v.currentTime >= v.duration - 0.05)) {
+                      v.currentTime = 0;
+                    }
+                    if (playbackSyncMode !== 'auto' && Math.abs(v.playbackRate - playbackSyncMode) > 0.01) {
+                      v.playbackRate = playbackSyncMode;
+                    }
+                    setIsPlaying(true);
+                    syncFromVideoElement(v, true);
+                  }}
+                  onPause={(e) => {
+                    setIsPlaying(false);
+                    syncFromVideoElement(e.currentTarget, true);
+                  }}
+                  onEnded={(e) => {
+                    setIsPlaying(false);
+                    syncFromVideoElement(e.currentTarget, true);
+                  }}
+                  style={{
+                    filter:
+                      !showingGeneratedVideo && settings.videoEnhance
+                        ? VIDEO_ENHANCE_FILTER
+                        : undefined,
+                  }}
+                  className="h-full w-full object-contain transition-[filter] duration-200"
                 />
 
-                {/* Real-time Synced Caption Overlay (NO blur box / rectangular container by default) */}
-                {wordState && wordState.visibleWords.length > 0 && (
+                {/* Live synced overlay renders only before burn-in or when editing; generated video already has captions burned in */}
+                {!showingGeneratedVideo && displayWords.length > 0 && (
                   <div
                     aria-live="polite"
-                    className={`pointer-events-none absolute inset-x-3 flex justify-center text-center ${
+                    className={`pointer-events-none absolute inset-x-3 flex flex-col items-center gap-1 text-center max-w-full overflow-hidden ${
                       settings.position === 'top'
-                        ? 'top-[8%]'
+                        ? 'top-[6%]'
                         : settings.position === 'middle'
                           ? 'top-1/2 -translate-y-1/2'
-                          : 'bottom-[15%]'
+                          : 'bottom-[21%]'
                     }`}
                   >
+                    {/* Subtle context-matched emoji stacked cleanly above active chunk with smooth pop-in */}
+                    {contextVisual && !contextVisual.textAlreadyHasEmoji && (
+                      <div
+                        key={`context-emoji-${activeCueIndex}-${contextVisual.category}`}
+                        aria-hidden="true"
+                        title={contextVisual.label}
+                        className="rc-emoji-pop inline-flex items-center justify-center shrink-0 select-none"
+                        style={{
+                          fontSize: `${Math.max(20, Math.round(scaledPreviewFontSize * 1.18))}px`,
+                          lineHeight: 1,
+                          filter: 'drop-shadow(0 3px 8px rgba(0,0,0,0.85))',
+                        }}
+                      >
+                        {contextVisual.emoji}
+                      </div>
+                    )}
+
                     <div
-                      className="inline-flex max-w-[92%] flex-wrap items-baseline justify-center gap-x-[0.26em] gap-y-[0.06em]"
+                      className={`inline-flex max-w-[94%] flex-wrap items-baseline justify-center gap-y-[0.06em] break-words ${
+                        settings.style === 'punch_highlight' ? 'gap-x-[0.38em]' : 'gap-x-[0.32em]'
+                      }`}
                       style={boxContainerStyle}
                     >
-                      {wordState.visibleWords.map((word, wIdx) => {
-                        const isLatestWord =
-                          settings.wordByWord && wIdx === wordState.activeWordIndex;
-                        return (
-                          <span
-                            key={`${activeCueIndex}-${wIdx}-${word}`}
-                            className={settings.wordByWord ? 'rc-word-pop' : 'inline-block'}
-                            style={{
-                              ...baseOverlayTextStyle,
-                              transform: isLatestWord ? 'scale(1.06)' : undefined,
-                              transition: 'transform 100ms ease-out',
-                            }}
-                          >
-                            {word}
-                          </span>
-                        );
-                      })}
+                      {isMultiPop
+                        ? displayWords.map((word, wIdx) => (
+                            <span
+                              key={`multipop-${activeCueIndex}-${multiPopStepIndex}-${wIdx}-${word}`}
+                              className="rc-multipop-step inline-block origin-center"
+                              style={{
+                                ...baseOverlayTextStyle,
+                                color: multiPopSwatch.color,
+                                opacity: 1,
+                                textShadow: `0 3px 4px rgba(0,0,0,0.96), 0 6px 14px rgba(0,0,0,0.72), 0 0 18px ${multiPopSwatch.glow}`,
+                              }}
+                            >
+                              {word}
+                            </span>
+                          ))
+                        : (() => {
+                            const isPunchHighlight = settings.style === 'punch_highlight';
+                            const isRedWhite = settings.style === 'red_white';
+                            const fallbackFocusIdx = getDefaultFocusWordIndex(displayWords);
+                            return displayWords.map((word, wIdx) => {
+                              const isLatestWord = settings.wordByWord
+                                ? wordState !== null && wIdx === wordState.activeWordIndex
+                                : (isPunchHighlight || isRedWhite) && wIdx === fallbackFocusIdx;
+                              const useDualStyling =
+                                settings.wordByWord || isPunchHighlight || isRedWhite;
+                              const wordColor = useDualStyling
+                                ? isLatestWord
+                                  ? wordPalette.activeColor
+                                  : wordPalette.restingColor
+                                : settings.textColor;
+                              const wordScale = useDualStyling
+                                ? isLatestWord
+                                  ? visualSpec.activeScale
+                                  : visualSpec.restingScale
+                                : undefined;
+                              const renderedWord =
+                                isPunchHighlight && isLatestWord ? word.toUpperCase() : word;
+                              const resolvedWeight = isPunchHighlight
+                                ? isLatestWord
+                                  ? 900
+                                  : 700
+                                : baseOverlayTextStyle.fontWeight;
+                              return (
+                                <span
+                                  key={`${activeCueIndex}-${wIdx}-${word}`}
+                                  className="inline-block origin-center"
+                                  style={{
+                                    ...baseOverlayTextStyle,
+                                    fontWeight: resolvedWeight,
+                                    color: wordColor,
+                                    opacity:
+                                      useDualStyling && !isLatestWord
+                                        ? wordPalette.restingOpacity
+                                        : 1,
+                                    transform:
+                                      wordScale !== undefined ? `scale(${wordScale})` : undefined,
+                                    textShadow:
+                                      isLatestWord || visualSpec.neonBloom
+                                        ? isPunchHighlight && isLatestWord
+                                          ? `0 3px 5px rgba(0,0,0,0.98), 0 8px 20px rgba(0,0,0,0.92), 0 0 28px ${wordPalette.activeGlow}`
+                                          : settings.style === 'slant_cyan'
+                                            ? isLatestWord
+                                              ? `0 3px 5px rgba(0,0,0,0.98), 0 7px 18px rgba(0,0,0,0.88), 0 0 20px ${wordPalette.activeGlow}, 0 0 36px rgba(0,245,255,0.48)`
+                                              : `0 3px 5px rgba(0,0,0,0.96), 0 6px 14px rgba(0,0,0,0.8), 0 0 14px rgba(0,245,255,0.5)`
+                                            : `0 3px 5px rgba(0,0,0,0.98), 0 7px 16px rgba(0,0,0,0.82), 0 0 ${visualSpec.neonBloom ? 22 : 16}px ${wordPalette.activeGlow}`
+                                        : baseOverlayTextStyle.textShadow,
+                                    transition:
+                                      'transform 90ms cubic-bezier(0.22, 1, 0.36, 1), opacity 90ms ease-out, color 90ms ease-out',
+                                  }}
+                                >
+                                  {renderedWord}
+                                </span>
+                              );
+                            });
+                          })()}
                     </div>
                   </div>
                 )}
@@ -382,69 +793,338 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
 
           {/* Live Customization Panel Directly Below the Video */}
           <div className="space-y-4 border-t border-slate-100 pt-4">
-            {/* 1. Caption Styles (Bold Green default, Clean White, Warm Yellow) */}
+            {/* 1. Visual Caption Style Cards (8 distinct color + shape styles, max 8) */}
             <div>
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+              <div className="mb-2.5 flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 shrink-0">
                   <TypeIcon className="h-3.5 w-3.5 text-orange-600" aria-hidden="true" />
                   <span>Caption Style</span>
                 </span>
-                <span className="text-[11px] text-slate-500">
+                <span className="text-[11px] text-slate-500 text-right truncate">
                   {VIDEO_CAPTION_STYLES.find((s) => s.id === settings.style)?.description}
                 </span>
               </div>
-              <div className="grid grid-cols-3 gap-2">
-                {VIDEO_CAPTION_STYLES.map((styleOpt) => {
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {VIDEO_CAPTION_STYLES.slice(0, 8).map((styleOpt) => {
                   const selected = settings.style === styleOpt.id;
+                  const cardSpec = getCaptionStyleVisualSpec(styleOpt.id);
+                  const cardFontSize = Math.round(14 * cardSpec.sizeMultiplier);
+                  const cardStroke = Math.max(1.5, Number((cardFontSize * cardSpec.strokeRatio).toFixed(1)));
                   return (
                     <button
                       key={styleOpt.id}
                       type="button"
+                      aria-pressed={selected}
                       onClick={() =>
-                        setSettings((prev) => ({
+                        updateSettings((prev) => ({
                           ...prev,
                           style: styleOpt.id,
                           textColor: styleOpt.defaultTextColor,
                           highlightColor: styleOpt.defaultHighlightColor,
                         }))
                       }
-                      className={`inline-flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                      className={`group relative flex flex-col overflow-hidden rounded-xl border text-left transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 ${
                         selected
-                          ? 'border-slate-900 bg-slate-900 text-white shadow-xs'
-                          : 'border-slate-200 bg-neutral-50 text-slate-800 hover:bg-white hover:border-slate-300'
+                          ? 'border-slate-900 ring-2 ring-slate-900 shadow-sm'
+                          : 'border-slate-200 bg-white hover:border-slate-300 hover:shadow-xs'
                       }`}
                     >
-                      <span
-                        className="h-2.5 w-2.5 rounded-full border border-black/30 shrink-0"
-                        style={{ backgroundColor: styleOpt.defaultTextColor }}
-                        aria-hidden="true"
-                      />
-                      <span>{styleOpt.label}</span>
+                      {/* Mini visual preview stage showing unique shape, font & color */}
+                      <div className="relative flex h-12 w-full items-center justify-center overflow-hidden bg-gradient-to-br from-[#070B14] via-slate-950 to-[#0B1120] px-1.5">
+                        {selected && (
+                          <span
+                            className="absolute right-1.5 top-1.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-orange-600 text-white shadow-xs"
+                            aria-hidden="true"
+                          >
+                            <Check className="h-2.5 w-2.5 stroke-[3]" />
+                          </span>
+                        )}
+                        <div
+                          className="flex items-baseline justify-center gap-1 select-none whitespace-nowrap"
+                          style={{
+                            fontFamily: cardSpec.fontFamily,
+                            fontWeight: cardSpec.fontWeight,
+                            fontStyle: cardSpec.fontStyle,
+                            textTransform: cardSpec.uppercase ? 'uppercase' : 'none',
+                            fontSize: `${cardFontSize}px`,
+                            lineHeight: 1.05,
+                            letterSpacing: cardSpec.letterSpacing,
+                            paintOrder: 'stroke fill',
+                            WebkitTextStroke: `${cardStroke}px #000000`,
+                            textShadow: cardSpec.neonBloom
+                              ? `0 2px 6px rgba(0,0,0,0.96), 0 0 12px ${styleOpt.defaultTextColor}`
+                              : '0 2px 6px rgba(0,0,0,0.96)',
+                          }}
+                        >
+                          {styleOpt.id === 'bold_green' && (
+                            <span
+                              style={{
+                                color: '#65FF3B',
+                                textShadow:
+                                  '0 2px 6px rgba(0,0,0,0.96), 0 0 12px rgba(101,255,59,0.5)',
+                              }}
+                            >
+                              WALA HU
+                            </span>
+                          )}
+                          {styleOpt.id === 'multi_pop' && (
+                            <>
+                              <span
+                                style={{
+                                  color: '#65FF3B',
+                                  textShadow:
+                                    '0 2px 5px rgba(0,0,0,0.96), 0 0 10px rgba(101,255,59,0.55)',
+                                }}
+                              >
+                                LOG
+                              </span>
+                              <span
+                                style={{
+                                  color: '#FFFFFF',
+                                  textShadow:
+                                    '0 2px 5px rgba(0,0,0,0.96), 0 0 10px rgba(255,255,255,0.45)',
+                                }}
+                              >
+                                CHALO
+                              </span>
+                              <span
+                                style={{
+                                  color: '#FFD000',
+                                  textShadow:
+                                    '0 2px 5px rgba(0,0,0,0.96), 0 0 10px rgba(255,208,0,0.58)',
+                                }}
+                              >
+                                HO
+                              </span>
+                            </>
+                          )}
+                          {styleOpt.id === 'clean_white' && (
+                            <>
+                              <span style={{ color: '#FFFFFF' }}>Aaj</span>
+                              <span
+                                style={{
+                                  color: '#FFE633',
+                                  textShadow:
+                                    '0 2px 6px rgba(0,0,0,0.96), 0 0 10px rgba(255,230,51,0.5)',
+                                }}
+                              >
+                                Gaon
+                              </span>
+                            </>
+                          )}
+                          {styleOpt.id === 'royal_violet' && (
+                            <>
+                              <span style={{ color: '#FFFFFF' }}>NEXT</span>
+                              <span
+                                style={{
+                                  color: '#BF5AF2',
+                                  textShadow:
+                                    '0 2px 6px rgba(0,0,0,0.96), 0 0 14px rgba(191,90,242,0.75)',
+                                }}
+                              >
+                                LEVEL
+                              </span>
+                            </>
+                          )}
+                          {styleOpt.id === 'slant_cyan' && (
+                            <>
+                              <span
+                                style={{
+                                  color: '#FFFFFF',
+                                  textShadow:
+                                    '0 2px 5px rgba(0,0,0,0.96), 0 0 10px rgba(0,245,255,0.52)',
+                                }}
+                              >
+                                FAST
+                              </span>
+                              <span
+                                style={{
+                                  color: '#00F5FF',
+                                  textShadow:
+                                    '0 2px 6px rgba(0,0,0,0.98), 0 0 16px rgba(0,245,255,0.9), 0 0 26px rgba(0,245,255,0.5)',
+                                }}
+                              >
+                                TRACK
+                              </span>
+                            </>
+                          )}
+                          {styleOpt.id === 'neon_pink' && (
+                            <>
+                              <span style={{ color: '#FFFFFF' }}>VIBE</span>
+                              <span
+                                style={{
+                                  color: '#FF389C',
+                                  textShadow:
+                                    '0 2px 6px rgba(0,0,0,0.96), 0 0 14px rgba(255,56,156,0.8)',
+                                }}
+                              >
+                                CHECK
+                              </span>
+                            </>
+                          )}
+                          {styleOpt.id === 'punch_highlight' && (
+                            <>
+                              <span
+                                style={{
+                                  color: '#FFFFFF',
+                                  fontWeight: 700,
+                                  fontSize: '0.74em',
+                                  textShadow: '0 2px 5px rgba(0,0,0,0.96)',
+                                }}
+                              >
+                                kya
+                              </span>
+                              <span
+                                style={{
+                                  color: '#9E54FF',
+                                  fontWeight: 900,
+                                  fontSize: '1.22em',
+                                  textShadow:
+                                    '0 3px 6px rgba(0,0,0,0.98), 0 0 18px rgba(158,84,255,0.92)',
+                                }}
+                              >
+                                SCENE
+                              </span>
+                            </>
+                          )}
+                          {styleOpt.id === 'red_white' && (
+                            <>
+                              <span style={{ color: '#FFFFFF', fontWeight: 700 }}>Asli</span>
+                              <span
+                                style={{
+                                  color: '#FF1F3D',
+                                  fontWeight: 700,
+                                  textShadow:
+                                    '0 2px 6px rgba(0,0,0,0.96), 0 0 10px rgba(255,31,61,0.52)',
+                                }}
+                              >
+                                Vibe
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Stacked Name + Shape Badge so zero text ever clips */}
+                      <div className="flex w-full flex-col gap-0.5 border-t border-slate-100 bg-white px-2 py-1.5">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[11px] font-semibold text-slate-900 leading-tight">
+                            {styleOpt.label}
+                          </span>
+                          {selected && (
+                            <span className="h-1.5 w-1.5 rounded-full bg-orange-600 shrink-0" aria-hidden="true" />
+                          )}
+                        </div>
+                        <span
+                          className={`text-[10px] leading-tight ${
+                            selected ? 'font-semibold text-orange-600' : 'text-slate-500'
+                          }`}
+                        >
+                          {selected ? 'Active' : styleOpt.badgeLabel}
+                        </span>
+                      </div>
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            {/* Optional Background Box (OFF by default) & Word-by-Word toggles */}
-            <div className="grid grid-cols-2 gap-2">
+            {/* Video Enhance compact premium pill control */}
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-slate-800">Video Enhance</div>
+                <p className="text-[11px] text-slate-500 truncate">
+                  Balanced brightness, contrast & color clarity
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-pressed={settings.videoEnhance}
+                onClick={() =>
+                  updateSettings((prev) => ({
+                    ...prev,
+                    videoEnhance: !prev.videoEnhance,
+                  }))
+                }
+                className={`inline-flex min-h-[40px] items-center gap-2 rounded-full border px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-[transform,background-color,border-color,box-shadow,color] duration-150 ease-out hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60 focus-visible:ring-offset-1 ${
+                  settings.videoEnhance
+                    ? 'border-emerald-500/75 bg-slate-900 text-white shadow-[0_4px_14px_-3px_rgba(16,185,129,0.45)] hover:border-emerald-400 hover:bg-slate-800'
+                    : 'border-slate-200 bg-slate-50 text-slate-700 shadow-xs hover:border-slate-300 hover:bg-white hover:text-slate-900'
+                }`}
+              >
+                <Wand2
+                  className={`h-3.5 w-3.5 shrink-0 transition-transform duration-150 ${
+                    settings.videoEnhance ? 'text-[#65FF3B]' : 'text-slate-500'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span>Enhance</span>
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] leading-none tracking-wide uppercase ${
+                    settings.videoEnhance
+                      ? 'bg-[#65FF3B] font-bold text-slate-950'
+                      : 'bg-slate-200/80 font-semibold text-slate-600'
+                  }`}
+                >
+                  {settings.videoEnhance ? 'On' : 'Off'}
+                </span>
+              </button>
+            </div>
+
+            {/* Playback Speed & Sync selector (Auto Sync + 1x / 1.5x / 2x / 3x) */}
+            <div className="space-y-1.5 rounded-xl border border-slate-200 bg-neutral-50/70 p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                  <Gauge className="h-3.5 w-3.5 text-orange-600" aria-hidden="true" />
+                  <span>Speed & Sync</span>
+                </span>
+                <span className="font-mono text-[11px] tabular-nums text-slate-500">
+                  {playbackSyncMode === 'auto'
+                    ? `Auto (${snapshot.playbackRate}x)`
+                    : `${playbackSyncMode}x Locked`}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Playback speed and caption sync">
+                {PLAYBACK_SYNC_OPTIONS.map((opt) => {
+                  const selected = playbackSyncMode === opt.value;
+                  return (
+                    <button
+                      key={String(opt.value)}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => setPlaybackSyncMode(opt.value)}
+                      className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        selected
+                          ? 'border-slate-900 bg-slate-900 text-white shadow-xs'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:text-slate-900'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Background Box, Word Sync, and Icons/Emoji toggles */}
+            <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 aria-pressed={settings.showBackgroundBox}
                 onClick={() =>
-                  setSettings((prev) => ({
+                  updateSettings((prev) => ({
                     ...prev,
                     showBackgroundBox: !prev.showBackgroundBox,
                   }))
                 }
-                className={`inline-flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                className={`flex-1 min-w-[140px] inline-flex items-center justify-between gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
                   settings.showBackgroundBox
                     ? 'border-orange-600 bg-orange-50 text-orange-800'
                     : 'border-slate-200 bg-neutral-50 text-slate-700 hover:bg-white hover:border-slate-300'
                 }`}
               >
                 <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                  <Square className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Square className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>Background Box</span>
                 </span>
                 <span
@@ -462,20 +1142,20 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
                 type="button"
                 aria-pressed={settings.wordByWord}
                 onClick={() =>
-                  setSettings((prev) => ({
+                  updateSettings((prev) => ({
                     ...prev,
                     wordByWord: !prev.wordByWord,
                   }))
                 }
-                className={`inline-flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                className={`flex-1 min-w-[130px] inline-flex items-center justify-between gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
                   settings.wordByWord
                     ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
                     : 'border-slate-200 bg-neutral-50 text-slate-700 hover:bg-white hover:border-slate-300'
                 }`}
               >
                 <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Word-by-Word</span>
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Word Sync</span>
                 </span>
                 <span
                   className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
@@ -485,6 +1165,36 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
                   }`}
                 >
                   {settings.wordByWord ? 'On' : 'Off'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={settings.showContextVisuals}
+                onClick={() =>
+                  updateSettings((prev) => ({
+                    ...prev,
+                    showContextVisuals: !prev.showContextVisuals,
+                  }))
+                }
+                className={`flex-1 min-w-[130px] inline-flex items-center justify-between gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                  settings.showContextVisuals
+                    ? 'border-indigo-600 bg-indigo-50 text-indigo-800'
+                    : 'border-slate-200 bg-neutral-50 text-slate-700 hover:bg-white hover:border-slate-300'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <Smile className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Icons/Emoji</span>
+                </span>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                    settings.showContextVisuals
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  {settings.showContextVisuals ? 'On' : 'Off'}
                 </span>
               </button>
             </div>
@@ -505,7 +1215,7 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
                       key={swatch.id}
                       type="button"
                       onClick={() =>
-                        setSettings((prev) => ({
+                        updateSettings((prev) => ({
                           ...prev,
                           textColor: swatch.textColor,
                         }))
@@ -527,7 +1237,7 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
                 })}
               </div>
 
-              {/* Custom Color Pickers */}
+              {/* Custom Color Pickers (changing Box Color does NOT force Background Box ON) */}
               <div className="grid grid-cols-2 gap-2.5 pt-1">
                 <label className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-neutral-50 px-3 py-2 cursor-pointer hover:border-slate-300">
                   <div className="min-w-0">
@@ -544,11 +1254,11 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
                     value={settings.textColor}
                     onInput={(e) => {
                       const val = (e.target as HTMLInputElement).value;
-                      setSettings((prev) => ({ ...prev, textColor: val }));
+                      updateSettings((prev) => ({ ...prev, textColor: val }));
                     }}
                     onChange={(e) => {
                       const val = e.target.value;
-                      setSettings((prev) => ({ ...prev, textColor: val }));
+                      updateSettings((prev) => ({ ...prev, textColor: val }));
                     }}
                     className="h-7 w-7 shrink-0 cursor-pointer rounded border border-slate-300 bg-transparent p-0"
                   />
@@ -573,18 +1283,16 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
                     value={settings.highlightColor}
                     onInput={(e) => {
                       const val = (e.target as HTMLInputElement).value;
-                      setSettings((prev) => ({
+                      updateSettings((prev) => ({
                         ...prev,
                         highlightColor: val,
-                        showBackgroundBox: true,
                       }));
                     }}
                     onChange={(e) => {
                       const val = e.target.value;
-                      setSettings((prev) => ({
+                      updateSettings((prev) => ({
                         ...prev,
                         highlightColor: val,
-                        showBackgroundBox: true,
                       }));
                     }}
                     className="h-7 w-7 shrink-0 cursor-pointer rounded border border-slate-300 bg-transparent p-0"
@@ -607,12 +1315,12 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
                 <input
                   id="caption-font-size"
                   type="range"
-                  min={16}
-                  max={44}
+                  min={20}
+                  max={56}
                   step={1}
                   value={settings.fontSize}
                   onChange={(e) =>
-                    setSettings((prev) => ({
+                    updateSettings((prev) => ({
                       ...prev,
                       fontSize: Number(e.target.value),
                     }))
@@ -630,7 +1338,7 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
                     <button
                       key={pos}
                       type="button"
-                      onClick={() => setSettings((prev) => ({ ...prev, position: pos }))}
+                      onClick={() => updateSettings((prev) => ({ ...prev, position: pos }))}
                       className={`flex-1 rounded-md px-2.5 py-1.5 text-xs font-medium capitalize transition-colors whitespace-nowrap cursor-pointer ${
                         settings.position === pos
                           ? 'bg-white text-slate-900 shadow-xs'
@@ -697,7 +1405,7 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
                   Burn-in Captioned Video Export
                 </p>
                 <p className="text-[11px] text-slate-500">
-                  Exports your word-by-word captions, selected style, custom colors, font size & position directly onto the video.
+                  Exports your word-by-word captions, context icons & emojis, style, font size & position directly onto the video.
                 </p>
               </div>
 
@@ -731,6 +1439,16 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
                       <Check className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Captioned Video Downloaded</span>
                     </>
+                  ) : showingGeneratedVideo ? (
+                    <>
+                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Download Captioned Video</span>
+                    </>
+                  ) : generatedVideo && isGeneratedDirty ? (
+                    <>
+                      <Video className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Regenerate & Download Video</span>
+                    </>
                   ) : (
                     <>
                       <Video className="h-3.5 w-3.5" aria-hidden="true" />
@@ -762,15 +1480,18 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
           </div>
 
           {/* Inline Editable Caption Lines */}
-          {cues.length === 0 ? (
+          {normalizedCues.length === 0 ? (
             <div className="p-8 text-center text-sm text-slate-500">
               No subtitle lines generated for this clip.
             </div>
           ) : (
             <div className="divide-y divide-slate-100">
-              {cues.map((cue, idx) => {
+              {normalizedCues.map((cue, idx) => {
                 const isCopied = copiedIndex === idx;
                 const isActive = idx === activeCueIndex && activeMatch !== null;
+                const lineVisual = settings.showContextVisuals
+                  ? (contextVisualsByIndex[idx] ?? null)
+                  : null;
                 return (
                   <div
                     key={`${cue.start_time}-${idx}`}
@@ -799,18 +1520,29 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
                         </span>
                       </button>
 
-                      <input
-                        type="text"
-                        value={cue.text}
-                        aria-label={`Edit caption line ${idx + 1}`}
-                        onFocus={() => {
-                          if (!isPlaying) {
-                            handleSeekToCue(cue);
-                          }
-                        }}
-                        onChange={(e) => handleEditCueText(idx, e.target.value)}
-                        className="min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-2 py-1 text-[15px] font-medium text-slate-900 hover:border-slate-200 hover:bg-white focus:border-orange-500 focus:bg-white focus:outline-none"
-                      />
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                        {lineVisual && (
+                          <span
+                            title={lineVisual.label}
+                            className="shrink-0 text-sm select-none"
+                            aria-hidden="true"
+                          >
+                            {lineVisual.emoji}
+                          </span>
+                        )}
+                        <input
+                          type="text"
+                          value={cue.text}
+                          aria-label={`Edit caption line ${idx + 1}`}
+                          onFocus={() => {
+                            if (!isPlaying) {
+                              handleSeekToCue(cue);
+                            }
+                          }}
+                          onChange={(e) => handleEditCueText(idx, e.target.value)}
+                          className="min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-2 py-1 text-[15px] font-medium text-slate-900 hover:border-slate-200 hover:bg-white focus:border-orange-500 focus:bg-white focus:outline-none"
+                        />
+                      </div>
                     </div>
 
                     <button

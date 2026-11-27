@@ -9,10 +9,17 @@ export interface CreatorCaptions {
   english: string[];
 }
 
+export interface WordTiming {
+  word: string;
+  start: number;
+  end: number;
+}
+
 export interface AutoCaptionCue {
   start_time: string;
   end_time: string;
   text: string;
+  words?: WordTiming[];
 }
 
 export interface CreatorAnalysisResult {

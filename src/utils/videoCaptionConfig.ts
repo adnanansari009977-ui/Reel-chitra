@@ -1,9 +1,14 @@
-import { AutoCaptionCue } from '../types/creator';
+import { AutoCaptionCue, WordTiming } from '../types/creator';
 
 export type VideoCaptionStyleId =
   | 'bold_green'
+  | 'multi_pop'
   | 'clean_white'
-  | 'warm_yellow';
+  | 'royal_violet'
+  | 'slant_cyan'
+  | 'neon_pink'
+  | 'punch_highlight'
+  | 'red_white';
 
 export type VideoCaptionPosition = 'top' | 'middle' | 'bottom';
 
@@ -13,13 +18,18 @@ export interface VideoCaptionSettings {
   highlightColor: string;
   showBackgroundBox: boolean;
   wordByWord: boolean;
-  fontSize: number; // Base reference px on 480px preview height (range 16..44)
+  showContextVisuals: boolean;
+  videoEnhance: boolean;
+  fontSize: number; // Base reference px on 480px preview height (range 20..56)
   position: VideoCaptionPosition;
 }
+
+export const VIDEO_ENHANCE_FILTER = 'brightness(1.06) contrast(1.1) saturate(1.07)';
 
 export interface VideoCaptionStyleOption {
   id: VideoCaptionStyleId;
   label: string;
+  badgeLabel: string;
   description: string;
   defaultTextColor: string;
   defaultHighlightColor: string;
@@ -29,25 +39,342 @@ export const VIDEO_CAPTION_STYLES: VideoCaptionStyleOption[] = [
   {
     id: 'bold_green',
     label: 'Bold Green',
-    description: 'Viral neon lime bold text + crisp black outline',
+    badgeLabel: 'Wide Block',
+    description: 'Big chunky neon green display text + crisp black stroke',
+    defaultTextColor: '#65FF3B',
+    defaultHighlightColor: '#0F172A',
+  },
+  {
+    id: 'multi_pop',
+    label: 'Multi Pop',
+    badgeLabel: '1-by-1 Pop',
+    description: 'One spoken word at a time in ultra-bright cycling colors',
     defaultTextColor: '#65FF3B',
     defaultHighlightColor: '#0F172A',
   },
   {
     id: 'clean_white',
     label: 'Clean White',
-    description: 'Pure bright white bold text + dark outline',
+    badgeLabel: 'Editorial',
+    description: 'Crisp ExtraBold editorial white + bright gold word pop',
     defaultTextColor: '#FFFFFF',
     defaultHighlightColor: '#0F172A',
   },
   {
-    id: 'warm_yellow',
-    label: 'Warm Yellow',
-    description: 'High-contrast golden yellow + black outline',
-    defaultTextColor: '#FACC15',
+    id: 'royal_violet',
+    label: 'Royal Violet',
+    badgeLabel: 'Tall Violet',
+    description: 'Tall condensed display lettering in crisp white & electric violet',
+    defaultTextColor: '#BF5AF2',
+    defaultHighlightColor: '#0F172A',
+  },
+  {
+    id: 'slant_cyan',
+    label: 'Turbo Cyan',
+    badgeLabel: 'Italic Pop',
+    description: 'Forward-slanted italic display in luminous aqua-cyan glow',
+    defaultTextColor: '#00F5FF',
+    defaultHighlightColor: '#0F172A',
+  },
+  {
+    id: 'neon_pink',
+    label: 'Neon Glow',
+    badgeLabel: 'Wide Bloom',
+    description: 'Wide-spaced electric pink neon bloom with crisp border',
+    defaultTextColor: '#FF389C',
+    defaultHighlightColor: '#0F172A',
+  },
+  {
+    id: 'punch_highlight',
+    label: 'Purple Punch',
+    badgeLabel: 'Heavy Combo',
+    description: 'Crisp bright white words + heavy electric purple highlight',
+    defaultTextColor: '#9E54FF',
+    defaultHighlightColor: '#0F172A',
+  },
+  {
+    id: 'red_white',
+    label: 'Red & White',
+    badgeLabel: 'Medium Dual',
+    description: 'Balanced medium pure white & vivid scarlet red contrast',
+    defaultTextColor: '#FF1F3D',
     defaultHighlightColor: '#0F172A',
   },
 ];
+
+export interface CaptionStyleVisualSpec {
+  fontFamily: string;
+  fontWeight: number;
+  fontStyle: 'normal' | 'italic';
+  uppercase: boolean;
+  letterSpacing: string;
+  lineHeight: number;
+  sizeMultiplier: number;
+  strokeRatio: number;
+  minStrokePx: number;
+  shadowBlurRatio: number;
+  neonBloom: boolean;
+  restingScale: number;
+  activeScale: number;
+}
+
+export function getCaptionStyleVisualSpec(
+  style: VideoCaptionStyleId,
+): CaptionStyleVisualSpec {
+  switch (style) {
+    case 'clean_white':
+      return {
+        fontFamily: '"Bricolage Grotesque", "Noto Sans Devanagari", system-ui, sans-serif',
+        fontWeight: 800,
+        fontStyle: 'normal',
+        uppercase: false,
+        letterSpacing: '-0.02em',
+        lineHeight: 1.16,
+        sizeMultiplier: 0.96,
+        strokeRatio: 0.18,
+        minStrokePx: 4,
+        shadowBlurRatio: 0.4,
+        neonBloom: false,
+        restingScale: 0.98,
+        activeScale: 1.08,
+      };
+    case 'royal_violet':
+      return {
+        fontFamily: '"Anton", "Noto Sans Devanagari", Impact, sans-serif',
+        fontWeight: 400,
+        fontStyle: 'normal',
+        uppercase: true,
+        letterSpacing: '0.03em',
+        lineHeight: 1.08,
+        sizeMultiplier: 1.02,
+        strokeRatio: 0.18,
+        minStrokePx: 4,
+        shadowBlurRatio: 0.44,
+        neonBloom: true,
+        restingScale: 0.98,
+        activeScale: 1.08,
+      };
+    case 'slant_cyan':
+      return {
+        fontFamily: '"Montserrat", "Noto Sans Devanagari", system-ui, sans-serif',
+        fontWeight: 900,
+        fontStyle: 'italic',
+        uppercase: true,
+        letterSpacing: '0.01em',
+        lineHeight: 1.12,
+        sizeMultiplier: 0.98,
+        strokeRatio: 0.19,
+        minStrokePx: 4,
+        shadowBlurRatio: 0.56,
+        neonBloom: true,
+        restingScale: 0.98,
+        activeScale: 1.09,
+      };
+    case 'neon_pink':
+      return {
+        fontFamily: '"Montserrat", "Noto Sans Devanagari", system-ui, sans-serif',
+        fontWeight: 800,
+        fontStyle: 'normal',
+        uppercase: true,
+        letterSpacing: '0.06em',
+        lineHeight: 1.15,
+        sizeMultiplier: 0.9,
+        strokeRatio: 0.12,
+        minStrokePx: 3,
+        shadowBlurRatio: 0.58,
+        neonBloom: true,
+        restingScale: 0.98,
+        activeScale: 1.08,
+      };
+    case 'punch_highlight':
+      return {
+        fontFamily: '"Montserrat", "Noto Sans Devanagari", system-ui, sans-serif',
+        fontWeight: 900,
+        fontStyle: 'normal',
+        uppercase: false,
+        letterSpacing: '-0.015em',
+        lineHeight: 1.18,
+        sizeMultiplier: 0.94,
+        strokeRatio: 0.2,
+        minStrokePx: 4,
+        shadowBlurRatio: 0.62,
+        neonBloom: true,
+        restingScale: 0.76,
+        activeScale: 1.24,
+      };
+    case 'red_white':
+      return {
+        fontFamily: '"Poppins", "Montserrat", "Noto Sans Devanagari", system-ui, sans-serif',
+        fontWeight: 700,
+        fontStyle: 'normal',
+        uppercase: false,
+        letterSpacing: '0em',
+        lineHeight: 1.15,
+        sizeMultiplier: 0.86,
+        strokeRatio: 0.17,
+        minStrokePx: 4,
+        shadowBlurRatio: 0.38,
+        neonBloom: false,
+        restingScale: 0.98,
+        activeScale: 1.06,
+      };
+    case 'multi_pop':
+      return {
+        fontFamily: '"Montserrat", "Noto Sans Devanagari", system-ui, sans-serif',
+        fontWeight: 900,
+        fontStyle: 'normal',
+        uppercase: true,
+        letterSpacing: '-0.015em',
+        lineHeight: 1.12,
+        sizeMultiplier: 1.0,
+        strokeRatio: 0.22,
+        minStrokePx: 5,
+        shadowBlurRatio: 0.42,
+        neonBloom: true,
+        restingScale: 1.0,
+        activeScale: 1.05,
+      };
+    case 'bold_green':
+    default:
+      return {
+        fontFamily: '"Montserrat", "Noto Sans Devanagari", system-ui, sans-serif',
+        fontWeight: 900,
+        fontStyle: 'normal',
+        uppercase: true,
+        letterSpacing: '-0.015em',
+        lineHeight: 1.12,
+        sizeMultiplier: 1.0,
+        strokeRatio: 0.22,
+        minStrokePx: 5,
+        shadowBlurRatio: 0.4,
+        neonBloom: false,
+        restingScale: 1.0,
+        activeScale: 1.08,
+      };
+  }
+}
+
+export interface MultiPopSwatch {
+  color: string;
+  glow: string;
+}
+
+export const MULTI_POP_PALETTE: MultiPopSwatch[] = [
+  { color: '#65FF3B', glow: 'rgba(101, 255, 59, 0.55)' },
+  { color: '#FFFFFF', glow: 'rgba(255, 255, 255, 0.45)' },
+  { color: '#FFD000', glow: 'rgba(255, 208, 0, 0.58)' },
+  { color: '#00F5FF', glow: 'rgba(0, 245, 255, 0.58)' },
+  { color: '#FF7A1A', glow: 'rgba(255, 122, 26, 0.55)' },
+];
+
+export interface ResolvedCaptionWordColors {
+  activeColor: string;
+  restingColor: string;
+  restingOpacity: number;
+  activeGlow: string;
+}
+
+export function resolveCaptionWordColors(
+  settings: VideoCaptionSettings,
+): ResolvedCaptionWordColors {
+  const tint = settings.textColor.toLowerCase();
+
+  if (settings.style === 'bold_green') {
+    const isDefaultGreen = tint === '#65ff3b';
+    return {
+      activeColor: settings.textColor,
+      restingColor: settings.textColor,
+      restingOpacity: 1,
+      activeGlow: isDefaultGreen
+        ? 'rgba(101, 255, 59, 0.44)'
+        : 'rgba(255, 255, 255, 0.34)',
+    };
+  }
+
+  if (settings.style === 'clean_white' && tint === '#ffffff') {
+    return {
+      activeColor: '#FFE633',
+      restingColor: '#FFFFFF',
+      restingOpacity: 1,
+      activeGlow: 'rgba(255, 230, 51, 0.58)',
+    };
+  }
+
+  if (settings.style === 'royal_violet' && (tint === '#bf5af2' || tint === '#c084fc')) {
+    return {
+      activeColor: '#BF5AF2',
+      restingColor: '#FFFFFF',
+      restingOpacity: 1,
+      activeGlow: 'rgba(191, 90, 242, 0.72)',
+    };
+  }
+
+  if (
+    settings.style === 'slant_cyan' &&
+    (tint === '#00f5ff' || tint === '#00f0ff' || tint === '#22d3ee')
+  ) {
+    return {
+      activeColor: '#00F5FF',
+      restingColor: '#FFFFFF',
+      restingOpacity: 1,
+      activeGlow: 'rgba(0, 245, 255, 0.86)',
+    };
+  }
+
+  if (settings.style === 'neon_pink' && (tint === '#ff389c' || tint === '#ff4fa3')) {
+    return {
+      activeColor: '#FF389C',
+      restingColor: '#FFFFFF',
+      restingOpacity: 1,
+      activeGlow: 'rgba(255, 56, 156, 0.78)',
+    };
+  }
+
+  if (settings.style === 'punch_highlight') {
+    return {
+      activeColor: settings.textColor,
+      restingColor: '#FFFFFF',
+      restingOpacity: 1,
+      activeGlow:
+        tint === '#9e54ff' || tint === '#8b5cf6'
+          ? 'rgba(158, 84, 255, 0.9)'
+          : 'rgba(255, 255, 255, 0.68)',
+    };
+  }
+
+  if (settings.style === 'red_white') {
+    return {
+      activeColor: settings.textColor,
+      restingColor: '#FFFFFF',
+      restingOpacity: 1,
+      activeGlow:
+        tint === '#ff1f3d' || tint === '#ff2e43'
+          ? 'rgba(255, 31, 61, 0.56)'
+          : 'rgba(255, 255, 255, 0.36)',
+    };
+  }
+
+  return {
+    activeColor: settings.textColor,
+    restingColor: '#FFFFFF',
+    restingOpacity: 1,
+    activeGlow: 'rgba(255, 255, 255, 0.38)',
+  };
+}
+
+export function getDefaultFocusWordIndex(words: string[]): number {
+  if (words.length === 0) return -1;
+  let bestIdx = words.length - 1;
+  let bestScore = -1;
+  words.forEach((w, i) => {
+    const cleanLen = w.replace(/[^\p{L}\p{N}]/gu, '').length;
+    if (cleanLen >= bestScore) {
+      bestScore = cleanLen;
+      bestIdx = i;
+    }
+  });
+  return bestIdx;
+}
 
 export interface BrightColorSwatch {
   id: string;
@@ -72,7 +399,7 @@ export const BRIGHT_COLOR_SWATCHES: BrightColorSwatch[] = [
   {
     id: 'warm-yellow',
     label: 'Warm Yellow',
-    textColor: '#FACC15',
+    textColor: '#FFB800',
     highlightColor: '#0F172A',
   },
   {
@@ -84,13 +411,25 @@ export const BRIGHT_COLOR_SWATCHES: BrightColorSwatch[] = [
   {
     id: 'electric-cyan',
     label: 'Electric Cyan',
-    textColor: '#22D3EE',
+    textColor: '#00F5FF',
     highlightColor: '#0F172A',
   },
   {
     id: 'hot-pink',
     label: 'Hot Pink',
-    textColor: '#FB7185',
+    textColor: '#FF389C',
+    highlightColor: '#0F172A',
+  },
+  {
+    id: 'crimson-red',
+    label: 'Crimson Red',
+    textColor: '#FF1F3D',
+    highlightColor: '#0F172A',
+  },
+  {
+    id: 'royal-purple',
+    label: 'Royal Purple',
+    textColor: '#9E54FF',
     highlightColor: '#0F172A',
   },
 ];
@@ -101,7 +440,9 @@ export const DEFAULT_VIDEO_CAPTION_SETTINGS: VideoCaptionSettings = {
   highlightColor: '#0F172A',
   showBackgroundBox: false,
   wordByWord: true,
-  fontSize: 28,
+  showContextVisuals: true,
+  videoEnhance: false,
+  fontSize: 36,
   position: 'bottom',
 };
 
@@ -117,37 +458,269 @@ export function parseTimestampToSeconds(raw: string): number {
   return Number(parts[0]) || 0;
 }
 
+export function formatSecondsToCueTimestamp(seconds: number): string {
+  const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
+  const mins = Math.floor(safe / 60);
+  const secs = safe - mins * 60;
+  return `${String(mins).padStart(2, '0')}:${secs.toFixed(2).padStart(5, '0')}`;
+}
+
+export function remapWordTimings(
+  text: string,
+  newStartSec: number,
+  newEndSec: number,
+  existingWords?: WordTiming[],
+): WordTiming[] {
+  const tokens = text.trim().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return [];
+
+  const safeStart = Math.max(0, newStartSec);
+  const safeEnd = Math.max(safeStart + 0.16, newEndSec);
+
+  if (
+    existingWords &&
+    existingWords.length === tokens.length &&
+    existingWords.every((w, i) => w.word === tokens[i])
+  ) {
+    const oldStart = existingWords[0].start;
+    const oldEnd = Math.max(oldStart + 0.16, existingWords[existingWords.length - 1].end);
+    if (Math.abs(oldStart - safeStart) < 0.01 && Math.abs(oldEnd - safeEnd) < 0.01) {
+      return existingWords;
+    }
+    const oldSpan = oldEnd - oldStart;
+    const newSpan = safeEnd - safeStart;
+    return existingWords.map((w, i) => {
+      const mappedStart =
+        i === 0 ? safeStart : safeStart + ((w.start - oldStart) / oldSpan) * newSpan;
+      const mappedEnd =
+        i === existingWords.length - 1
+          ? safeEnd
+          : safeStart + ((w.end - oldStart) / oldSpan) * newSpan;
+      return {
+        word: w.word,
+        start: Number(Math.max(safeStart, mappedStart).toFixed(3)),
+        end: Number(Math.min(safeEnd, Math.max(mappedStart + 0.04, mappedEnd)).toFixed(3)),
+      };
+    });
+  }
+
+  const weights = tokens.map((w) => {
+    const cleanLen = w.replace(/[^\p{L}\p{N}]/gu, '').length;
+    return Math.max(2, cleanLen + 1.4);
+  });
+  const totalWeight = weights.reduce((s, x) => s + x, 0);
+  const span = Math.max(0.16, safeEnd - safeStart);
+  const spokenSpan = Math.min(span * 0.94, Math.max(0.16, span * 0.84, tokens.length * 0.22));
+  let cum = 0;
+  return tokens.map((word, idx) => {
+    const startFrac = cum / totalWeight;
+    cum += weights[idx];
+    const endFrac = cum / totalWeight;
+    const wStart = idx === 0 ? safeStart : safeStart + startFrac * spokenSpan;
+    const wEnd = idx === tokens.length - 1 ? safeEnd : safeStart + endFrac * spokenSpan;
+    return {
+      word,
+      start: Number(wStart.toFixed(3)),
+      end: Number(Math.max(wStart + 0.04, wEnd).toFixed(3)),
+    };
+  });
+}
+
+/**
+ * Recalculates and normalizes cue & word boundaries monotonically within [0, targetDurationSec].
+ * Scales overflowing or mismatched timelines back to video.duration cleanly without letting captions trail behind.
+ */
+export function normalizeCuesToDuration(
+  cues: AutoCaptionCue[],
+  targetDurationSec: number,
+  sourceDurationSec?: number,
+  anchorStartToZero = false,
+): AutoCaptionCue[] {
+  if (!cues || cues.length === 0) return cues;
+  const hasValidTarget = Number.isFinite(targetDurationSec) && targetDurationSec > 0.3;
+  const maxDur = hasValidTarget ? targetDurationSec : 3600;
+
+  const sorted = cues
+    .map((cue, idx) => {
+      const s = Math.max(0, parseTimestampToSeconds(cue.start_time));
+      const e = Math.max(s + 0.18, parseTimestampToSeconds(cue.end_time));
+      return { cue, idx, start: s, end: e };
+    })
+    .sort((a, b) => (a.start !== b.start ? a.start - b.start : a.idx - b.idx));
+
+  let scale = 1;
+  let offset = 0;
+
+  if (anchorStartToZero && sorted.length > 0 && sorted[0].start > 0 && sorted[0].start <= 2.0) {
+    offset = -sorted[0].start;
+  }
+
+  if (
+    hasValidTarget &&
+    typeof sourceDurationSec === 'number' &&
+    Number.isFinite(sourceDurationSec) &&
+    sourceDurationSec > 0.5
+  ) {
+    const ratio = targetDurationSec / sourceDurationSec;
+    if (Math.abs(ratio - 1) > 0.01 && ratio >= 0.35 && ratio <= 3.0) {
+      scale = ratio;
+    }
+  } else if (hasValidTarget && sorted.length > 0) {
+    const firstStart = Math.max(0, sorted[0].start + offset);
+    const lastEnd = Math.max(firstStart + 0.18, sorted[sorted.length - 1].end + offset);
+    const hasAudioAlignedWords = sorted.some((s) => s.cue.words && s.cue.words.length > 0);
+    if (lastEnd > maxDur + 0.06) {
+      // Shift back toward 0s if a late start caused overflow, then compress cleanly to fit maxDur
+      if (firstStart > 0.15 && lastEnd - firstStart <= maxDur) {
+        offset -= Math.min(firstStart, lastEnd - maxDur);
+      } else if (lastEnd - firstStart > maxDur) {
+        offset -= firstStart <= 0.5 ? firstStart : 0;
+        const shiftedSpan = Math.max(0.2, sorted[sorted.length - 1].end + offset);
+        scale = Math.max(0.4, Math.min(1, maxDur / shiftedSpan));
+      } else {
+        scale = Math.max(0.4, Math.min(1, maxDur / lastEnd));
+      }
+    } else if (
+      sorted.length >= 2 &&
+      lastEnd < maxDur * (hasAudioAlignedWords ? 0.55 : 0.72) &&
+      maxDur > 1.2
+    ) {
+      // Prevent captions from finishing early when AI timestamps end well short of clip duration
+      const targetEnd = maxDur * 0.94;
+      const span = Math.max(0.2, lastEnd - firstStart);
+      if (firstStart <= 0.6) {
+        offset -= firstStart;
+        scale = Math.min(2.6, Math.max(1, targetEnd / Math.max(0.2, lastEnd - firstStart)));
+      } else {
+        scale = Math.min(2.6, Math.max(1, (targetEnd - firstStart) / span));
+      }
+    }
+  }
+
+  const normalized = sorted.map((item) => {
+    const s = Math.max(0, (item.start + offset) * scale);
+    const e = Math.max(s + 0.18, (item.end + offset) * scale);
+    return { cue: item.cue, idx: item.idx, start: s, end: e };
+  });
+
+  for (let i = 0; i < normalized.length; i++) {
+    if (i > 0) {
+      normalized[i].start = Math.max(normalized[i].start, normalized[i - 1].start + 0.14);
+    }
+    normalized[i].start = Math.min(Math.max(0, maxDur - 0.16), normalized[i].start);
+    if (i > 0) {
+      normalized[i - 1].end = Math.min(normalized[i - 1].end, normalized[i].start);
+      normalized[i - 1].end = Math.max(
+        normalized[i - 1].start + 0.14,
+        normalized[i - 1].end,
+      );
+    }
+    normalized[i].end = Math.min(maxDur, Math.max(normalized[i].start + 0.16, normalized[i].end));
+  }
+
+  return normalized.map((item) => ({
+    start_time: formatSecondsToCueTimestamp(item.start),
+    end_time: formatSecondsToCueTimestamp(item.end),
+    text: item.cue.text,
+    words: remapWordTimings(item.cue.text, item.start, item.end, item.cue.words),
+  }));
+}
+
+export interface ActiveCaptionMatch {
+  cue: AutoCaptionCue;
+  index: number;
+  startSeconds: number;
+  effectiveEndSeconds: number;
+}
+
+export const CAPTION_ACTIVE_TIME_LEAD_SECONDS = 0.08;
+
+export function getAdaptiveCaptionLeadSeconds(playbackRate = 1): number {
+  const safeRate = Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
+  return Math.max(0.015, Math.min(0.09, CAPTION_ACTIVE_TIME_LEAD_SECONDS / safeRate));
+}
+
 export function findActiveCaptionCue(
   cues: AutoCaptionCue[],
   currentTimeSeconds: number,
-): { cue: AutoCaptionCue; index: number } | null {
+  isPlaying = true,
+  playbackRate = 1,
+): ActiveCaptionMatch | null {
   if (cues.length === 0) return null;
 
-  const t = Math.max(0, currentTimeSeconds);
+  const rawT = Math.max(0, Number.isFinite(currentTimeSeconds) ? currentTimeSeconds : 0);
+  const lead = getAdaptiveCaptionLeadSeconds(playbackRate);
+  const t = isPlaying || rawT >= 0.05 ? rawT + lead : rawT;
+
+  // Build strictly monotonic non-overlapping windows directly from exact cue start/end seconds
+  const windows: Array<{
+    cue: AutoCaptionCue;
+    index: number;
+    start: number;
+    effectiveEnd: number;
+  }> = [];
+
+  let prevStart = 0;
   for (let i = 0; i < cues.length; i++) {
-    const start = parseTimestampToSeconds(cues[i].start_time);
-    const end = parseTimestampToSeconds(cues[i].end_time);
-    const isLast = i === cues.length - 1;
-    if (t >= start && (t <= end || (isLast && t <= end + 0.45))) {
-      return { cue: cues[i], index: i };
+    const rawStart = Math.max(prevStart, parseTimestampToSeconds(cues[i].start_time));
+    const rawEnd = Math.max(rawStart + 0.04, parseTimestampToSeconds(cues[i].end_time));
+    prevStart = rawStart;
+
+    const nextStart =
+      i < cues.length - 1
+        ? Math.max(rawStart + 0.04, parseTimestampToSeconds(cues[i + 1].start_time))
+        : rawEnd;
+
+    const effectiveEnd = i < cues.length - 1 ? Math.min(rawEnd, nextStart) : rawEnd;
+
+    windows.push({
+      cue: cues[i],
+      index: i,
+      start: rawStart,
+      effectiveEnd: Math.max(rawStart + 0.04, effectiveEnd),
+    });
+  }
+
+  // Direct currentTime match: move immediately to the next cue as soon as end_time passes or next cue starts,
+  // while keeping the final cue active until rawT reaches its end so captions never finish early.
+  for (let i = windows.length - 1; i >= 0; i--) {
+    const w = windows[i];
+    const inWindow =
+      i === windows.length - 1
+        ? t >= w.start && rawT <= w.effectiveEnd
+        : t >= w.start && t < w.effectiveEnd;
+    if (inWindow) {
+      return {
+        cue: w.cue,
+        index: w.index,
+        startSeconds: w.start,
+        effectiveEndSeconds: w.effectiveEnd,
+      };
     }
   }
 
-  const firstStart = parseTimestampToSeconds(cues[0].start_time);
-  if (t < firstStart) {
-    // Show first cue right at 0s pause so creator immediately sees live caption styling
-    if (t <= 0.08) {
-      return { cue: cues[0], index: 0 };
+  // Bridge micro-gaps (< 80ms) immediately into the upcoming cue so playback never stalls on a dead frame
+  for (let i = 0; i < windows.length - 1; i++) {
+    const cur = windows[i];
+    const next = windows[i + 1];
+    if (t >= cur.effectiveEnd && t < next.start && next.start - cur.effectiveEnd <= 0.08) {
+      return {
+        cue: next.cue,
+        index: next.index,
+        startSeconds: next.start,
+        effectiveEndSeconds: next.effectiveEnd,
+      };
     }
-    return null;
   }
 
-  // Allow tiny bridge between adjacent cues to avoid flicker, but clear during real silent pauses
-  for (let i = cues.length - 1; i >= 0; i--) {
-    const end = parseTimestampToSeconds(cues[i].end_time);
-    if (t > end && t - end <= 0.3) {
-      return { cue: cues[i], index: i };
-    }
+  // When paused at 0s before speech begins, preview cue 0 so creator sees live styling immediately
+  if (!isPlaying && rawT < 0.05 && windows.length > 0) {
+    return {
+      cue: windows[0].cue,
+      index: 0,
+      startSeconds: windows[0].start,
+      effectiveEndSeconds: windows[0].effectiveEnd,
+    };
   }
 
   return null;
@@ -159,11 +732,19 @@ export interface WordByWordCueState {
   activeWordIndex: number;
 }
 
+/**
+ * Computes direct audio-locked word progression:
+ * - Uses per-word acoustic timestamps (`cue.words`) directly when present (remapping cleanly if boundaries shifted).
+ * - Falls back to calibrated syllable-weighted timing scaled to playbackRate when audio word timings are unavailable.
+ */
 export function getWordByWordCueState(
   cue: AutoCaptionCue,
   currentTimeSeconds: number,
   wordByWordEnabled: boolean,
   isPausedAtStart = false,
+  effectiveEndSeconds?: number,
+  startSecondsOverride?: number,
+  playbackRate = 1,
 ): WordByWordCueState {
   const words = cue.text
     .trim()
@@ -182,22 +763,82 @@ export function getWordByWordCueState(
     };
   }
 
-  const startSec = parseTimestampToSeconds(cue.start_time);
-  const rawEndSec = parseTimestampToSeconds(cue.end_time);
-  const duration = Math.max(0.32, rawEndSec - startSec);
-  // Reveal all words over 88% of the cue window so the final word stays readable before switching
-  const revealWindow = Math.max(0.24, duration * 0.88);
-  const elapsed = Math.max(0, currentTimeSeconds - startSec);
-  const progress = Math.min(1, elapsed / revealWindow);
+  const startSec =
+    typeof startSecondsOverride === 'number' && Number.isFinite(startSecondsOverride)
+      ? startSecondsOverride
+      : parseTimestampToSeconds(cue.start_time);
+  const rawEndSec =
+    typeof effectiveEndSeconds === 'number' && Number.isFinite(effectiveEndSeconds)
+      ? effectiveEndSeconds
+      : parseTimestampToSeconds(cue.end_time);
+  const duration = Math.max(0.08, rawEndSec - startSec);
+  const effectiveTimeSeconds =
+    Math.max(0, Number.isFinite(currentTimeSeconds) ? currentTimeSeconds : 0) +
+    getAdaptiveCaptionLeadSeconds(playbackRate);
 
-  const revealedCount = Math.min(
-    words.length,
-    Math.max(1, Math.floor(progress * words.length) + 1),
+  // Direct audio-to-word timestamp lookup when WordTiming[] matches the cue's words
+  if (
+    cue.words &&
+    cue.words.length === words.length &&
+    cue.words.every((w, i) => w.word === words[i])
+  ) {
+    const origStart = cue.words[0].start;
+    const origEnd = Math.max(origStart + 0.16, cue.words[cue.words.length - 1].end);
+    const origSpan = origEnd - origStart;
+    const needsRemap =
+      Math.abs(origStart - startSec) > 0.02 || Math.abs(origEnd - rawEndSec) > 0.04;
+
+    let revealedCount = 1;
+    for (let i = 1; i < cue.words.length; i++) {
+      const mappedStart = needsRemap
+        ? startSec + ((cue.words[i].start - origStart) / origSpan) * duration
+        : cue.words[i].start;
+      if (effectiveTimeSeconds >= mappedStart) {
+        revealedCount = i + 1;
+      } else {
+        break;
+      }
+    }
+
+    const clampedCount = Math.min(words.length, Math.max(1, revealedCount));
+    return {
+      words,
+      visibleWords: words.slice(0, clampedCount),
+      activeWordIndex: clampedCount - 1,
+    };
+  }
+
+  // Fallback syllable-weighted progression evenly spread across spoken portion of cue
+  const weights = words.map((w) => {
+    const cleanLen = w.replace(/[^\p{L}\p{N}]/gu, '').length;
+    return Math.max(2, cleanLen + 1.5);
+  });
+  const totalWeight = weights.reduce((sum, wt) => sum + wt, 0);
+
+  const estimatedSpokenSpan = Math.max(0.16, words.length * 0.22);
+  const activeSpan = Math.min(
+    duration * 0.94,
+    Math.max(0.16, duration * 0.84, estimatedSpokenSpan),
   );
+  const elapsed = Math.max(0, effectiveTimeSeconds - startSec);
+  const normalizedPos = Math.min(1, elapsed / activeSpan);
 
+  let revealedCount = 1;
+  let cumulative = 0;
+  for (let i = 0; i < weights.length - 1; i++) {
+    cumulative += weights[i];
+    const nextWordOnset = cumulative / totalWeight;
+    if (normalizedPos >= nextWordOnset) {
+      revealedCount = i + 2;
+    } else {
+      break;
+    }
+  }
+
+  const clampedCount = Math.min(words.length, Math.max(1, revealedCount));
   return {
     words,
-    visibleWords: words.slice(0, revealedCount),
-    activeWordIndex: revealedCount - 1,
+    visibleWords: words.slice(0, clampedCount),
+    activeWordIndex: clampedCount - 1,
   };
 }

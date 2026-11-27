@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import express, { NextFunction, Request, Response } from 'express';
 import path from 'path';
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { GoogleGenAI, HarmBlockThreshold, HarmCategory, ThinkingLevel, Type } from '@google/genai';
 import { ensureAutoCaptions } from './src/utils/autoCaptionsFallback';
 
 const PORT = 3000;
@@ -37,9 +37,11 @@ Analyze both the visuals and the spoken audio carefully, and generate output str
 Provide the following:
 1. "best_photo_moments": Exactly 4 cover photo moments corresponding to the 4 provided frame timestamps (use the exact timestamps provided). For each frame, give a crisp visual reason explaining why it works as a cover photo/thumbnail and what is happening in that frame.
 2. "thumbnail_text_hooks": Exactly 5 short, punchy 2-4 word texts in Hindi or Hinglish to overlay on the cover photo (e.g., "End Miss Mat Karna 😱", "Asli Sach 🔥").
-3. "auto_captions": REQUIRED non-empty array of sequential timed subtitle lines ("start_time", "end_time", "text") spanning the video.
-   - CRITICAL SPEECH RULE: If spoken audio is provided and contains intelligible speech, transcribe the EXACT SPOKEN WORDS STRICTLY VERBATIM in the exact spoken language/mix (Hindi, Hinglish, or English—never paraphrase, invent extra lines, or translate away spoken Hinglish/Hindi words). Break speech into short, punchy 2 to 6 word viral Reels chunks with tight sub-second timing in "MM:SS.s" format (e.g. "00:00.4" to "00:02.1") matched accurately to when each phrase is actually spoken in the audio!
-   - If the video is silent or music-only with no intelligible speech, generate 6 to 8 short (3-6 word) engaging Hinglish/Hindi/English subtitle lines timed smoothly across the video duration.
+3. "auto_captions": REQUIRED non-empty array of sequential timed subtitle lines ("start_time", "end_time", "text") spanning the ENTIRE video from start to finish.
+   - CRITICAL STRICT VERBATIM & AUDIO-LOCKED TIMING RULE: If spoken audio is provided and contains intelligible speech, transcribe EVERY SINGLE SPOKEN WORD strictly verbatim in exact spoken order (Hindi, Hinglish, or English). NEVER censor, bleep, or mask any word with asterisks (never "ga*d", "f***", etc.). NEVER skip, summarize, or cut off words mid-sentence.
+   - Split speech into short 1 to 3 word chunks (strictly MAX 3 words per chunk, e.g. "WALA HU", "GAON JA RAHA", so big bold captions fit cleanly on 1 to 2 short lines, never 3+ lines) and anchor EVERY "start_time" to the EXACT instant the first syllable/consonant begins (e.g., "00:00.00" if speech starts right away, with zero leading delay/lag) and "end_time" to when that phrase finishes in "MM:SS.ss" format matching the real audio clock so timestamps never stretch or drift past the total video duration. Return cues strictly in chronological increasing order with zero overlap (next start_time >= previous end_time). Leave silent gaps empty when nobody is speaking.
+   - HINGLISH SPELLING RULE: Always use natural everyday Indian Hinglish spellings used on WhatsApp/Instagram (e.g., write "gaon" NOT "gaanv"/"gaav", "nahi" NOT "nahin", "bhai" NOT "bhaai", "kya" NOT "kyaa", "hoon" NOT "huun", "accha" NOT "achhaa"). Never use awkward phonetic vowel spellings.
+   - If the video is silent or music-only with no intelligible speech, generate 6 to 8 short (1-3 word) engaging Hinglish/Hindi/English subtitle lines timed smoothly across the video duration.
 4. "captions": Exactly 12 viral captions split cleanly into 3 language styles:
    - "hindi": 4 expressive captions in Devanagari Hindi (shayari, relatable, or bold desi lines matching the video mood).
    - "hinglish": 4 witty, trendy Hinglish captions (engaging, youth-focused).
@@ -79,21 +81,21 @@ const CREATOR_RESPONSE_SCHEMA = {
     },
     auto_captions: {
       type: Type.ARRAY,
-      description: 'REQUIRED non-empty array of timed subtitle cues. Strictly verbatim 2-6 word phrases synced to spoken audio in MM:SS.s format when speech exists, otherwise 6-8 vibe-matched lines.',
+      description: 'REQUIRED non-empty array of timed subtitle cues. Strictly verbatim 1-3 word phrases (1-2 short lines max) synced to spoken audio in MM:SS.ss format when speech exists, otherwise 6-8 vibe-matched 1-3 word lines.',
       items: {
         type: Type.OBJECT,
         properties: {
           start_time: {
             type: Type.STRING,
-            description: 'Cue start timestamp in MM:SS.s format tightly synced to spoken audio (e.g. "00:00.4").',
+            description: 'Cue start timestamp in MM:SS.ss format tightly synced to spoken audio onset (e.g. "00:00.00" when speech begins immediately).',
           },
           end_time: {
             type: Type.STRING,
-            description: 'Cue end timestamp in MM:SS.s format tightly synced to spoken audio (e.g. "00:02.3").',
+            description: 'Cue end timestamp in MM:SS.ss format tightly synced to spoken audio offset without trailing drift (e.g. "00:01.20").',
           },
           text: {
             type: Type.STRING,
-            description: 'Exact verbatim spoken 2-6 word phrase in Hindi/Hinglish/English (or vibe subtitle if silent/music-only).',
+            description: 'Exact verbatim spoken 1-3 word phrase (fits 1-2 short lines) using natural everyday Hinglish spellings (e.g. "gaon" not "gaanv", "nahi" not "nahin").',
           },
         },
         required: ['start_time', 'end_time', 'text'],
@@ -237,6 +239,24 @@ async function generateWithFallbackChain(
           systemInstruction: CREATOR_SYSTEM_INSTRUCTION,
           responseMimeType: 'application/json',
           responseSchema: CREATOR_RESPONSE_SCHEMA,
+          safetySettings: [
+            {
+              category: HarmCategory.HARM_CATEGORY_HARASSMENT,
+              threshold: HarmBlockThreshold.BLOCK_NONE,
+            },
+            {
+              category: HarmCategory.HARM_CATEGORY_HATE_SPEECH,
+              threshold: HarmBlockThreshold.BLOCK_NONE,
+            },
+            {
+              category: HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT,
+              threshold: HarmBlockThreshold.BLOCK_NONE,
+            },
+            {
+              category: HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT,
+              threshold: HarmBlockThreshold.BLOCK_NONE,
+            },
+          ],
         };
         if (target.thinkingLevel) {
           config.thinkingConfig = { thinkingLevel: target.thinkingLevel };
@@ -395,7 +415,7 @@ async function startServer() {
       const parsedDuration = Number(body?.durationSeconds);
       const durationText =
         Number.isFinite(parsedDuration) && parsedDuration > 0 && parsedDuration <= 3600
-          ? `${Math.round(parsedDuration)} seconds`
+          ? `${parsedDuration.toFixed(2)} seconds`
           : 'short-form reel';
 
       const parts: Array<
@@ -433,7 +453,7 @@ async function startServer() {
 
       if (validatedAudio) {
         parts.push({
-          text: 'Spoken audio track extracted from the video (transcribe spoken words strictly verbatim with exact MM:SS.s timing in auto_captions):',
+          text: 'Spoken audio track extracted from the video (transcribe spoken words strictly verbatim with exact MM:SS.ss timing in auto_captions):',
         });
         parts.push({
           inlineData: {
@@ -452,8 +472,8 @@ async function startServer() {
           '- 4 best_photo_moments (matching the provided timestamps and explaining the visual appeal of each frame),',
           '- 5 punchy thumbnail_text_hooks in Hindi/Hinglish (2-4 words each),',
           withAudio
-            ? '- REQUIRED non-empty "auto_captions": strictly verbatim 2-6 word phrases matching the EXACT spoken words in the audio (Hindi/Hinglish/English) with tight MM:SS.s start_time and end_time synced to the speech (or 6-8 vibe lines if music-only/no speech),'
-            : '- REQUIRED non-empty "auto_captions": 6 to 8 timed lines (start_time, end_time, text) matched to the video moments, hooks, and content vibe in Hinglish/Hindi/English,',
+            ? '- REQUIRED non-empty "auto_captions": transcribe EVERY spoken word strictly verbatim in exact order using natural Indian Hinglish spellings (e.g. "gaon" not "gaanv", "nahi" not "nahin") with ZERO censoring/asterisks and ZERO dropped words, split into short 1-3 word chunks (never 4+ words) with exact audio-anchored MM:SS.ss start_time and end_time,'
+            : '- REQUIRED non-empty "auto_captions": 6 to 8 short timed lines (1-3 words each, start_time, end_time, text) matched to the video moments, hooks, and content vibe in natural Hinglish/Hindi/English,',
           '- 12 viral captions (4 in "hindi", 4 in "hinglish", 4 in "english"),',
           '- 15 trending_hashtags for Indian Instagram Reels & YouTube Shorts,',
           '- 1 concise viral_tip covering music mood & IST posting time.',
