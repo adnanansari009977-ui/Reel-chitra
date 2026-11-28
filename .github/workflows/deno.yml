@@ -1,5 +1,4 @@
-# This workflow uses actions that are not certified by GitHub.
-# They are provided by a third-party and are governed by
+They are provided by a third-party and are governed by
 # separate terms of service, privacy policy, and support
 # documentation.
 
@@ -40,3 +39,4 @@ jobs:
 
       - name: Run tests
         run: deno test -A
+        
