@@ -183,7 +183,7 @@ export function computeAudioEnergyProfile(
   const speechThresh = Math.max(
     0.012,
     noiseFloor * 1.9,
-    noiseFloor + (peakRms - noiseFloor) * 0.11,
+    noiseFloor + (peakRms - noiseFloor) * 0.14,
   );
 
   const speechSegments =
@@ -225,11 +225,11 @@ function findTightOnsetAcrossPause(
   const { rmsFrames, frameDurationSec, noiseFloor, peakRms, speechThresh } = profile;
   if (rmsFrames.length < 8) return null;
 
-  // Allow up to -0.65s backward snap to catch late AI cue timestamps while capping forward snap at +0.06s
+  // Allow up to -0.55s backward snap onto unmistakable pause-to-speech onset without crossing earlier words
   const minFrame = Math.max(
     4,
     Math.ceil(minAllowedSec / frameDurationSec),
-    Math.floor((targetSec - 0.65) / frameDurationSec),
+    Math.floor((targetSec - 0.55) / frameDurationSec),
   );
   const maxFrame = Math.min(
     rmsFrames.length - 4,
@@ -294,8 +294,8 @@ export function buildAudioAlignedWords(
   const totalCharWeight = charWeights.reduce((acc, w) => acc + w, 0);
 
   let effectiveVoicedSpan = Math.min(
-    dur * 0.94,
-    Math.max(0.14, dur * 0.82, tokens.length * 0.21),
+    dur * 0.88,
+    Math.max(0.14, dur * 0.58, totalCharWeight * 0.055, tokens.length * 0.22),
   );
 
   const canInspectAudio =
@@ -453,13 +453,13 @@ export function alignCaptionsToAudioProfile(
   }
 
   let anchorStart = Math.max(0, aiFirst + globalOffset);
-  // If audio begins immediately (within first 160ms), anchor cue 0 cleanly to 0s
-  if (anchorStart > 0 && anchorStart <= 0.16 && (profile.firstSpeechSec === null || profile.firstSpeechSec <= 0.16)) {
+  // Only anchor cue 0 to 0s when speech onset starts immediately (<= 80ms)
+  if (anchorStart > 0 && anchorStart <= 0.08 && (profile.firstSpeechSec === null || profile.firstSpeechSec <= 0.08)) {
     globalOffset -= anchorStart;
     anchorStart = 0;
   }
 
-  // Step 3: Correct BOTH lagging (slower AI scaling) AND early-finishing (faster AI compression) against real speech/duration
+  // Step 3: Prevent lagging AI timestamps from overflowing real speech/video end without stretching into trailing music
   const shiftedLast = Math.max(anchorStart + 0.18, aiLast + globalOffset);
   let targetLast = shiftedLast;
   if (shiftedLast > maxDuration + 0.03) {
@@ -469,10 +469,10 @@ export function alignCaptionsToAudioProfile(
     const speechEnd = profile.speechSegments[profile.speechSegments.length - 1].endSec;
     if (shiftedLast > speechEnd + 0.12 && speechEnd > anchorStart + 0.6) {
       targetLast = Math.min(targetLast, speechEnd + 0.04);
-    } else if (shiftedLast < speechEnd - 0.25 && speechEnd > anchorStart + 0.6) {
+    } else if (shiftedLast < speechEnd * 0.62 && speechEnd > anchorStart + 0.6) {
       targetLast = Math.min(maxDuration, speechEnd + 0.04);
     }
-  } else if (shiftedLast < maxDuration * 0.72 && maxDuration > 1.0) {
+  } else if (shiftedLast < maxDuration * 0.62 && maxDuration > 1.0) {
     targetLast = maxDuration * 0.94;
   }
 
@@ -485,24 +485,38 @@ export function alignCaptionsToAudioProfile(
   const mapTime = (rawSec: number): number =>
     Math.max(0, anchorStart + (rawSec + globalOffset - anchorStart) * timeScale);
 
-  // Step 4: Tight onset refinement across real pauses, pulling late mid-video starts onto spoken onsets
+  // Step 4: Eliminate mid-video drift across pauses and speech segments without pulling cues ahead into earlier words
   const aligned: Array<{ text: string; start: number; end: number }> = [];
   for (let i = 0; i < sorted.length; i++) {
     const item = sorted[i];
     const baseStart = mapTime(item.start);
     const anchoredEnd = Math.max(baseStart + 0.18, mapTime(item.end));
-    const minAllowedStart = i > 0 ? aligned[i - 1].start + 0.14 : 0;
+    const spokenDuration = Math.max(0.18, anchoredEnd - baseStart);
+    const prevEnd = i > 0 ? aligned[i - 1].end : 0;
+    const minAllowedStart = i > 0 ? Math.max(aligned[i - 1].start + 0.14, prevEnd - 0.04) : 0;
 
     let start = Math.max(minAllowedStart, baseStart);
     if (start < profile.durationSec - 0.1) {
       const snapped = findTightOnsetAcrossPause(profile, start, minAllowedStart);
-      if (snapped !== null && snapped <= start + 0.06 && start - snapped <= 0.65) {
+      if (snapped !== null && snapped <= start + 0.06 && start - snapped <= 0.55) {
         start = snapped;
+      } else if (profile.speechSegments.length > 1) {
+        // Snap onto an uncovered mid-video speech segment onset if AI drifted behind it
+        const uncoveredSeg = profile.speechSegments.find(
+          (seg) =>
+            seg.startSec >= Math.max(minAllowedStart, prevEnd - 0.04) &&
+            seg.startSec <= start - 0.08 &&
+            start - seg.startSec <= 0.75,
+        );
+        if (uncoveredSeg) {
+          start = Math.max(minAllowedStart, uncoveredSeg.startSec);
+        }
       }
     }
 
     start = Math.min(Math.max(0, maxDuration - 0.18), Math.max(minAllowedStart, start));
-    const end = Math.min(maxDuration, Math.max(start + 0.18, anchoredEnd));
+    const shiftedEnd = start < baseStart ? start + spokenDuration : anchoredEnd;
+    const end = Math.min(maxDuration, Math.max(start + 0.18, shiftedEnd));
 
     aligned.push({
       text: item.cue.text,

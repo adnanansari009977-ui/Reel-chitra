@@ -185,7 +185,14 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
       const safeTime = Math.max(0, Number.isFinite(rawTime) ? rawTime : 0);
       const safeRate =
         Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
-      const match = findActiveCaptionCue(normalizedCues, safeTime, playing, safeRate);
+      const leadOverride = playing ? undefined : 0;
+      const match = findActiveCaptionCue(
+        normalizedCues,
+        safeTime,
+        playing,
+        safeRate,
+        leadOverride,
+      );
       if (!match) {
         return { time: safeTime, playbackRate: safeRate, match: null, wordState: null };
       }
@@ -197,6 +204,7 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
         match.effectiveEndSeconds,
         match.startSeconds,
         safeRate,
+        leadOverride,
       );
       return {
         time: safeTime,
@@ -208,13 +216,18 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
     [normalizedCues, settings.wordByWord],
   );
 
-  // Single source of truth: read currentTime, playbackRate & playback state directly from the <video> element
+  // Single source of truth: read currentTime, playbackRate, duration & playback state directly from the <video> element
   const syncFromVideoElement = useCallback(
     (videoEl: HTMLVideoElement | null, forceCommit = false) => {
       if (!videoEl) {
         const fallbackRate = playbackSyncMode === 'auto' ? 1 : playbackSyncMode;
         setSnapshot(computeSnapshot(0, false, fallbackRate));
         return;
+      }
+
+      if (!showingGeneratedVideo && Number.isFinite(videoEl.duration) && videoEl.duration > 0.3) {
+        const realDur = videoEl.duration;
+        setVideoDuration((prev) => (Math.abs(prev - realDur) > 0.05 ? realDur : prev));
       }
 
       const rawTime = Math.max(
@@ -245,7 +258,7 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
         return nextSnap;
       });
     },
-    [computeSnapshot, playbackSyncMode],
+    [computeSnapshot, playbackSyncMode, showingGeneratedVideo],
   );
 
   // Hard-lock captions to video.currentTime on every rAF & decoded video frame callback
@@ -297,10 +310,12 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
 
     if (v) {
       if (playbackSyncMode !== 'auto') {
+        v.defaultPlaybackRate = playbackSyncMode;
         if (Math.abs(v.playbackRate - playbackSyncMode) > 0.01) {
           v.playbackRate = playbackSyncMode;
         }
       } else if (prevMode !== 'auto') {
+        v.defaultPlaybackRate = 1;
         v.playbackRate = 1;
       }
     }
@@ -390,7 +405,7 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
       ? displayWords.join(' ').trim().length
       : (activeMatch?.cue.text.trim().length ?? 0);
     if (textLen === 0) return baseScaledFontSize;
-    const widthFactor = settings.style === 'royal_violet' ? 0.5 : 0.65;
+    const widthFactor = settings.style === 'fire_orange' ? 0.5 : 0.65;
     const charsPerLine = Math.max(7, (previewSize.width * 0.86) / (baseScaledFontSize * widthFactor));
     const twoLineCharBudget = charsPerLine * 1.85;
     if (textLen <= twoLineCharBudget) return baseScaledFontSize;
@@ -621,19 +636,43 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
                     if (v.videoWidth && v.videoHeight) {
                       setVideoDimensions({ width: v.videoWidth, height: v.videoHeight });
                     }
-                    if (Number.isFinite(v.duration) && v.duration > 0.3) {
+                    if (!showingGeneratedVideo && Number.isFinite(v.duration) && v.duration > 0.3) {
                       setVideoDuration(v.duration);
                     }
                     if (playbackSyncMode !== 'auto') {
+                      v.defaultPlaybackRate = playbackSyncMode;
                       v.playbackRate = playbackSyncMode;
                     }
                     syncFromVideoElement(v, true);
                   }}
+                  onDurationChange={(e) => {
+                    const v = e.currentTarget;
+                    if (!showingGeneratedVideo && Number.isFinite(v.duration) && v.duration > 0.3) {
+                      setVideoDuration(v.duration);
+                    }
+                    syncFromVideoElement(v, true);
+                  }}
                   onTimeUpdate={(e) => {
-                    syncFromVideoElement(e.currentTarget, e.currentTarget.paused || e.currentTarget.seeking);
+                    const v = e.currentTarget;
+                    const playingNow = !v.paused && !v.ended;
+                    if (playingNow !== isPlaying) {
+                      setIsPlaying(playingNow);
+                    }
+                    syncFromVideoElement(v, v.paused || v.seeking);
                   }}
                   onRateChange={(e) => {
-                    syncFromVideoElement(e.currentTarget, true);
+                    const v = e.currentTarget;
+                    const actualRate =
+                      Number.isFinite(v.playbackRate) && v.playbackRate > 0
+                        ? v.playbackRate
+                        : 1;
+                    if (playbackSyncMode !== 'auto' && Math.abs(actualRate - playbackSyncMode) > 0.01) {
+                      const matchingMode = ([1, 1.5, 2, 3] as const).find(
+                        (r) => Math.abs(r - actualRate) < 0.01,
+                      );
+                      setPlaybackSyncMode(matchingMode ?? 'auto');
+                    }
+                    syncFromVideoElement(v, true);
                   }}
                   onSeeking={(e) => {
                     syncFromVideoElement(e.currentTarget, true);
@@ -647,10 +686,15 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
                       v.currentTime = 0;
                     }
                     if (playbackSyncMode !== 'auto' && Math.abs(v.playbackRate - playbackSyncMode) > 0.01) {
+                      v.defaultPlaybackRate = playbackSyncMode;
                       v.playbackRate = playbackSyncMode;
                     }
                     setIsPlaying(true);
                     syncFromVideoElement(v, true);
+                  }}
+                  onPlaying={(e) => {
+                    setIsPlaying(true);
+                    syncFromVideoElement(e.currentTarget, true);
                   }}
                   onPause={(e) => {
                     setIsPlaying(false);
@@ -700,7 +744,9 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
 
                     <div
                       className={`inline-flex max-w-[94%] flex-wrap items-baseline justify-center gap-y-[0.06em] break-words ${
-                        settings.style === 'punch_highlight' ? 'gap-x-[0.38em]' : 'gap-x-[0.32em]'
+                        settings.style === 'punch_highlight' || settings.style === 'cobalt_white'
+                          ? 'gap-x-[0.38em]'
+                          : 'gap-x-[0.32em]'
                       }`}
                       style={boxContainerStyle}
                     >
@@ -720,15 +766,20 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
                             </span>
                           ))
                         : (() => {
-                            const isPunchHighlight = settings.style === 'punch_highlight';
-                            const isRedWhite = settings.style === 'red_white';
+                            const isComboFocus =
+                              settings.style === 'punch_highlight' ||
+                              settings.style === 'cobalt_white';
+                            const isPodcastOrFire =
+                              settings.style === 'podcast_gold' ||
+                              settings.style === 'fire_orange';
                             const fallbackFocusIdx = getDefaultFocusWordIndex(displayWords);
                             return displayWords.map((word, wIdx) => {
                               const isLatestWord = settings.wordByWord
                                 ? wordState !== null && wIdx === wordState.activeWordIndex
-                                : (isPunchHighlight || isRedWhite) && wIdx === fallbackFocusIdx;
+                                : (isComboFocus || isPodcastOrFire) &&
+                                  wIdx === fallbackFocusIdx;
                               const useDualStyling =
-                                settings.wordByWord || isPunchHighlight || isRedWhite;
+                                settings.wordByWord || isComboFocus || isPodcastOrFire;
                               const wordColor = useDualStyling
                                 ? isLatestWord
                                   ? wordPalette.activeColor
@@ -740,8 +791,8 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
                                   : visualSpec.restingScale
                                 : undefined;
                               const renderedWord =
-                                isPunchHighlight && isLatestWord ? word.toUpperCase() : word;
-                              const resolvedWeight = isPunchHighlight
+                                isComboFocus && isLatestWord ? word.toUpperCase() : word;
+                              const resolvedWeight = isComboFocus
                                 ? isLatestWord
                                   ? 900
                                   : 700
@@ -762,7 +813,7 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
                                       wordScale !== undefined ? `scale(${wordScale})` : undefined,
                                     textShadow:
                                       isLatestWord || visualSpec.neonBloom
-                                        ? isPunchHighlight && isLatestWord
+                                        ? isComboFocus && isLatestWord
                                           ? `0 3px 5px rgba(0,0,0,0.98), 0 8px 20px rgba(0,0,0,0.92), 0 0 28px ${wordPalette.activeGlow}`
                                           : settings.style === 'slant_cyan'
                                             ? isLatestWord
@@ -771,7 +822,7 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
                                             : `0 3px 5px rgba(0,0,0,0.98), 0 7px 16px rgba(0,0,0,0.82), 0 0 ${visualSpec.neonBloom ? 22 : 16}px ${wordPalette.activeGlow}`
                                         : baseOverlayTextStyle.textShadow,
                                     transition:
-                                      'transform 90ms cubic-bezier(0.22, 1, 0.36, 1), opacity 90ms ease-out, color 90ms ease-out',
+                                      'transform 40ms cubic-bezier(0.22, 1, 0.36, 1)',
                                   }}
                                 >
                                   {renderedWord}
@@ -898,31 +949,42 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
                               </span>
                             </>
                           )}
-                          {styleOpt.id === 'clean_white' && (
+                          {styleOpt.id === 'cobalt_white' && (
                             <>
-                              <span style={{ color: '#FFFFFF' }}>Aaj</span>
                               <span
                                 style={{
-                                  color: '#FFE633',
-                                  textShadow:
-                                    '0 2px 6px rgba(0,0,0,0.96), 0 0 10px rgba(255,230,51,0.5)',
+                                  color: '#FFFFFF',
+                                  fontWeight: 700,
+                                  fontSize: '0.74em',
+                                  textShadow: '0 2px 5px rgba(0,0,0,0.96)',
                                 }}
                               >
-                                Gaon
+                                real
+                              </span>
+                              <span
+                                style={{
+                                  color: '#2F6BFF',
+                                  fontWeight: 900,
+                                  fontSize: '1.16em',
+                                  textShadow:
+                                    '0 3px 6px rgba(0,0,0,0.98), 0 0 16px rgba(59,130,246,0.92), 0 0 26px rgba(47,107,255,0.55)',
+                                }}
+                              >
+                                STORY
                               </span>
                             </>
                           )}
-                          {styleOpt.id === 'royal_violet' && (
+                          {styleOpt.id === 'fire_orange' && (
                             <>
-                              <span style={{ color: '#FFFFFF' }}>NEXT</span>
+                              <span style={{ color: '#FFFFFF' }}>FULL</span>
                               <span
                                 style={{
-                                  color: '#BF5AF2',
+                                  color: '#FF6B1A',
                                   textShadow:
-                                    '0 2px 6px rgba(0,0,0,0.96), 0 0 14px rgba(191,90,242,0.75)',
+                                    '0 2px 6px rgba(0,0,0,0.98), 0 0 14px rgba(255,107,26,0.8)',
                                 }}
                               >
-                                LEVEL
+                                JOSH
                               </span>
                             </>
                           )}
@@ -948,17 +1010,17 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
                               </span>
                             </>
                           )}
-                          {styleOpt.id === 'neon_pink' && (
+                          {styleOpt.id === 'podcast_gold' && (
                             <>
-                              <span style={{ color: '#FFFFFF' }}>VIBE</span>
+                              <span style={{ color: '#FFFFFF' }}>Suno</span>
                               <span
                                 style={{
-                                  color: '#FF389C',
+                                  color: '#16F4B8',
                                   textShadow:
-                                    '0 2px 6px rgba(0,0,0,0.96), 0 0 14px rgba(255,56,156,0.8)',
+                                    '0 2px 6px rgba(0,0,0,0.98), 0 0 14px rgba(22,244,184,0.78)',
                                 }}
                               >
-                                CHECK
+                                Yaar
                               </span>
                             </>
                           )}
@@ -987,18 +1049,17 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
                               </span>
                             </>
                           )}
-                          {styleOpt.id === 'red_white' && (
+                          {styleOpt.id === 'neon_pink' && (
                             <>
-                              <span style={{ color: '#FFFFFF', fontWeight: 700 }}>Asli</span>
+                              <span style={{ color: '#FFFFFF' }}>VIBE</span>
                               <span
                                 style={{
-                                  color: '#FF1F3D',
-                                  fontWeight: 700,
+                                  color: '#FF389C',
                                   textShadow:
-                                    '0 2px 6px rgba(0,0,0,0.96), 0 0 10px rgba(255,31,61,0.52)',
+                                    '0 2px 6px rgba(0,0,0,0.96), 0 0 14px rgba(255,56,156,0.8)',
                                 }}
                               >
-                                Vibe
+                                CHECK
                               </span>
                             </>
                           )}
@@ -1092,7 +1153,18 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
                       key={String(opt.value)}
                       type="button"
                       aria-pressed={selected}
-                      onClick={() => setPlaybackSyncMode(opt.value)}
+                      onClick={() => {
+                        setPlaybackSyncMode(opt.value);
+                        const v = videoRef.current;
+                        if (v) {
+                          const targetRate = opt.value === 'auto' ? 1 : opt.value;
+                          v.defaultPlaybackRate = targetRate;
+                          if (Math.abs(v.playbackRate - targetRate) > 0.01) {
+                            v.playbackRate = targetRate;
+                          }
+                          syncFromVideoElement(v, true);
+                        }
+                      }}
                       className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                         selected
                           ? 'border-slate-900 bg-slate-900 text-white shadow-xs'

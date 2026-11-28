@@ -1,0 +1,37 @@
+{
+  "id": "/",
+  "name": "ReelChitra — Video-to-Photo & Caption Studio",
+  "short_name": "ReelChitra",
+  "description": "Indian Social Media Creator Assistant for extracting cover photos, thumbnail hooks, Hindi/Hinglish/English captions, and trending hashtags from videos.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#0B0F1E",
+  "background_color": "#0B0F1E",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

@@ -3,12 +3,12 @@ import { AutoCaptionCue, WordTiming } from '../types/creator';
 export type VideoCaptionStyleId =
   | 'bold_green'
   | 'multi_pop'
-  | 'clean_white'
-  | 'royal_violet'
+  | 'cobalt_white'
+  | 'fire_orange'
   | 'slant_cyan'
-  | 'neon_pink'
+  | 'podcast_gold'
   | 'punch_highlight'
-  | 'red_white';
+  | 'neon_pink';
 
 export type VideoCaptionPosition = 'top' | 'middle' | 'bottom';
 
@@ -53,19 +53,19 @@ export const VIDEO_CAPTION_STYLES: VideoCaptionStyleOption[] = [
     defaultHighlightColor: '#0F172A',
   },
   {
-    id: 'clean_white',
-    label: 'Clean White',
-    badgeLabel: 'Editorial',
-    description: 'Crisp ExtraBold editorial white + bright gold word pop',
-    defaultTextColor: '#FFFFFF',
+    id: 'cobalt_white',
+    label: 'Cobalt Blue',
+    badgeLabel: 'Small + Blue',
+    description: 'Small crisp white words + bright royal dark-blue highlight',
+    defaultTextColor: '#2F6BFF',
     defaultHighlightColor: '#0F172A',
   },
   {
-    id: 'royal_violet',
-    label: 'Royal Violet',
-    badgeLabel: 'Tall Violet',
-    description: 'Tall condensed display lettering in crisp white & electric violet',
-    defaultTextColor: '#BF5AF2',
+    id: 'fire_orange',
+    label: 'Blaze Orange',
+    badgeLabel: 'Tall Flame',
+    description: 'Tall condensed crisp white & fiery electric orange display',
+    defaultTextColor: '#FF6B1A',
     defaultHighlightColor: '#0F172A',
   },
   {
@@ -77,27 +77,27 @@ export const VIDEO_CAPTION_STYLES: VideoCaptionStyleOption[] = [
     defaultHighlightColor: '#0F172A',
   },
   {
-    id: 'neon_pink',
-    label: 'Neon Glow',
-    badgeLabel: 'Wide Bloom',
-    description: 'Wide-spaced electric pink neon bloom with crisp border',
-    defaultTextColor: '#FF389C',
+    id: 'podcast_gold',
+    label: 'Podcast Pop',
+    badgeLabel: 'Classy Italic',
+    description: 'Bold classy editorial italic white + electric mint accent',
+    defaultTextColor: '#16F4B8',
     defaultHighlightColor: '#0F172A',
   },
   {
     id: 'punch_highlight',
     label: 'Purple Punch',
     badgeLabel: 'Heavy Combo',
-    description: 'Crisp bright white words + heavy electric purple highlight',
+    description: 'Crisp smaller white words + heavy electric purple highlight',
     defaultTextColor: '#9E54FF',
     defaultHighlightColor: '#0F172A',
   },
   {
-    id: 'red_white',
-    label: 'Red & White',
-    badgeLabel: 'Medium Dual',
-    description: 'Balanced medium pure white & vivid scarlet red contrast',
-    defaultTextColor: '#FF1F3D',
+    id: 'neon_pink',
+    label: 'Neon Glow',
+    badgeLabel: 'Wide Bloom',
+    description: 'Wide-spaced electric pink neon bloom with crisp border',
+    defaultTextColor: '#FF389C',
     defaultHighlightColor: '#0F172A',
   },
 ];
@@ -122,23 +122,23 @@ export function getCaptionStyleVisualSpec(
   style: VideoCaptionStyleId,
 ): CaptionStyleVisualSpec {
   switch (style) {
-    case 'clean_white':
+    case 'cobalt_white':
       return {
-        fontFamily: '"Bricolage Grotesque", "Noto Sans Devanagari", system-ui, sans-serif',
-        fontWeight: 800,
+        fontFamily: '"Montserrat", "Noto Sans Devanagari", system-ui, sans-serif',
+        fontWeight: 900,
         fontStyle: 'normal',
         uppercase: false,
-        letterSpacing: '-0.02em',
-        lineHeight: 1.16,
-        sizeMultiplier: 0.96,
-        strokeRatio: 0.18,
+        letterSpacing: '-0.015em',
+        lineHeight: 1.18,
+        sizeMultiplier: 0.92,
+        strokeRatio: 0.19,
         minStrokePx: 4,
-        shadowBlurRatio: 0.4,
-        neonBloom: false,
-        restingScale: 0.98,
-        activeScale: 1.08,
+        shadowBlurRatio: 0.56,
+        neonBloom: true,
+        restingScale: 0.76,
+        activeScale: 1.18,
       };
-    case 'royal_violet':
+    case 'fire_orange':
       return {
         fontFamily: '"Anton", "Noto Sans Devanagari", Impact, sans-serif',
         fontWeight: 400,
@@ -149,7 +149,7 @@ export function getCaptionStyleVisualSpec(
         sizeMultiplier: 1.02,
         strokeRatio: 0.18,
         minStrokePx: 4,
-        shadowBlurRatio: 0.44,
+        shadowBlurRatio: 0.46,
         neonBloom: true,
         restingScale: 0.98,
         activeScale: 1.08,
@@ -170,21 +170,21 @@ export function getCaptionStyleVisualSpec(
         restingScale: 0.98,
         activeScale: 1.09,
       };
-    case 'neon_pink':
+    case 'podcast_gold':
       return {
-        fontFamily: '"Montserrat", "Noto Sans Devanagari", system-ui, sans-serif',
+        fontFamily: '"Playfair Display", "Noto Sans Devanagari", Georgia, serif',
         fontWeight: 800,
-        fontStyle: 'normal',
-        uppercase: true,
-        letterSpacing: '0.06em',
+        fontStyle: 'italic',
+        uppercase: false,
+        letterSpacing: '0em',
         lineHeight: 1.15,
-        sizeMultiplier: 0.9,
-        strokeRatio: 0.12,
+        sizeMultiplier: 0.96,
+        strokeRatio: 0.14,
         minStrokePx: 3,
-        shadowBlurRatio: 0.58,
+        shadowBlurRatio: 0.46,
         neonBloom: true,
         restingScale: 0.98,
-        activeScale: 1.08,
+        activeScale: 1.09,
       };
     case 'punch_highlight':
       return {
@@ -202,21 +202,21 @@ export function getCaptionStyleVisualSpec(
         restingScale: 0.76,
         activeScale: 1.24,
       };
-    case 'red_white':
+    case 'neon_pink':
       return {
-        fontFamily: '"Poppins", "Montserrat", "Noto Sans Devanagari", system-ui, sans-serif',
-        fontWeight: 700,
+        fontFamily: '"Montserrat", "Noto Sans Devanagari", system-ui, sans-serif',
+        fontWeight: 800,
         fontStyle: 'normal',
-        uppercase: false,
-        letterSpacing: '0em',
+        uppercase: true,
+        letterSpacing: '0.06em',
         lineHeight: 1.15,
-        sizeMultiplier: 0.86,
-        strokeRatio: 0.17,
-        minStrokePx: 4,
-        shadowBlurRatio: 0.38,
-        neonBloom: false,
+        sizeMultiplier: 0.9,
+        strokeRatio: 0.12,
+        minStrokePx: 3,
+        shadowBlurRatio: 0.58,
+        neonBloom: true,
         restingScale: 0.98,
-        activeScale: 1.06,
+        activeScale: 1.08,
       };
     case 'multi_pop':
       return {
@@ -291,21 +291,27 @@ export function resolveCaptionWordColors(
     };
   }
 
-  if (settings.style === 'clean_white' && tint === '#ffffff') {
+  if (settings.style === 'cobalt_white') {
     return {
-      activeColor: '#FFE633',
+      activeColor: settings.textColor,
       restingColor: '#FFFFFF',
       restingOpacity: 1,
-      activeGlow: 'rgba(255, 230, 51, 0.58)',
+      activeGlow:
+        tint === '#2f6bff' || tint === '#2563eb'
+          ? 'rgba(59, 130, 246, 0.9)'
+          : 'rgba(255, 255, 255, 0.58)',
     };
   }
 
-  if (settings.style === 'royal_violet' && (tint === '#bf5af2' || tint === '#c084fc')) {
+  if (settings.style === 'fire_orange') {
     return {
-      activeColor: '#BF5AF2',
+      activeColor: settings.textColor,
       restingColor: '#FFFFFF',
       restingOpacity: 1,
-      activeGlow: 'rgba(191, 90, 242, 0.72)',
+      activeGlow:
+        tint === '#ff6b1a' || tint === '#fb923c'
+          ? 'rgba(255, 107, 26, 0.8)'
+          : 'rgba(255, 255, 255, 0.45)',
     };
   }
 
@@ -321,12 +327,15 @@ export function resolveCaptionWordColors(
     };
   }
 
-  if (settings.style === 'neon_pink' && (tint === '#ff389c' || tint === '#ff4fa3')) {
+  if (settings.style === 'podcast_gold') {
     return {
-      activeColor: '#FF389C',
+      activeColor: settings.textColor,
       restingColor: '#FFFFFF',
       restingOpacity: 1,
-      activeGlow: 'rgba(255, 56, 156, 0.78)',
+      activeGlow:
+        tint === '#16f4b8' || tint === '#ffd000' || tint === '#ffe633'
+          ? 'rgba(22, 244, 184, 0.78)'
+          : 'rgba(255, 255, 255, 0.46)',
     };
   }
 
@@ -342,15 +351,12 @@ export function resolveCaptionWordColors(
     };
   }
 
-  if (settings.style === 'red_white') {
+  if (settings.style === 'neon_pink' && (tint === '#ff389c' || tint === '#ff4fa3')) {
     return {
-      activeColor: settings.textColor,
+      activeColor: '#FF389C',
       restingColor: '#FFFFFF',
       restingOpacity: 1,
-      activeGlow:
-        tint === '#ff1f3d' || tint === '#ff2e43'
-          ? 'rgba(255, 31, 61, 0.56)'
-          : 'rgba(255, 255, 255, 0.36)',
+      activeGlow: 'rgba(255, 56, 156, 0.78)',
     };
   }
 
@@ -421,9 +427,9 @@ export const BRIGHT_COLOR_SWATCHES: BrightColorSwatch[] = [
     highlightColor: '#0F172A',
   },
   {
-    id: 'crimson-red',
-    label: 'Crimson Red',
-    textColor: '#FF1F3D',
+    id: 'royal-blue',
+    label: 'Cobalt Blue',
+    textColor: '#2F6BFF',
     highlightColor: '#0F172A',
   },
   {
@@ -569,7 +575,7 @@ export function normalizeCuesToDuration(
     const firstStart = Math.max(0, sorted[0].start + offset);
     const lastEnd = Math.max(firstStart + 0.18, sorted[sorted.length - 1].end + offset);
     const hasAudioAlignedWords = sorted.some((s) => s.cue.words && s.cue.words.length > 0);
-    if (lastEnd > maxDur + 0.06) {
+    if (lastEnd > maxDur + 0.04) {
       // Shift back toward 0s if a late start caused overflow, then compress cleanly to fit maxDur
       if (firstStart > 0.15 && lastEnd - firstStart <= maxDur) {
         offset -= Math.min(firstStart, lastEnd - maxDur);
@@ -581,11 +587,12 @@ export function normalizeCuesToDuration(
         scale = Math.max(0.4, Math.min(1, maxDur / lastEnd));
       }
     } else if (
+      !hasAudioAlignedWords &&
       sorted.length >= 2 &&
-      lastEnd < maxDur * (hasAudioAlignedWords ? 0.55 : 0.72) &&
+      lastEnd < maxDur * 0.68 &&
       maxDur > 1.2
     ) {
-      // Prevent captions from finishing early when AI timestamps end well short of clip duration
+      // Only stretch non-audio-aligned fallback captions when AI timestamps end well short of clip duration
       const targetEnd = maxDur * 0.94;
       const span = Math.max(0.2, lastEnd - firstStart);
       if (firstStart <= 0.6) {
@@ -633,11 +640,11 @@ export interface ActiveCaptionMatch {
   effectiveEndSeconds: number;
 }
 
-export const CAPTION_ACTIVE_TIME_LEAD_SECONDS = 0.08;
+export const CAPTION_ACTIVE_TIME_LEAD_SECONDS = 0.02;
 
 export function getAdaptiveCaptionLeadSeconds(playbackRate = 1): number {
   const safeRate = Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
-  return Math.max(0.015, Math.min(0.09, CAPTION_ACTIVE_TIME_LEAD_SECONDS / safeRate));
+  return Math.max(0.015, Math.min(0.06, CAPTION_ACTIVE_TIME_LEAD_SECONDS * safeRate));
 }
 
 export function findActiveCaptionCue(
@@ -645,12 +652,18 @@ export function findActiveCaptionCue(
   currentTimeSeconds: number,
   isPlaying = true,
   playbackRate = 1,
+  leadSecondsOverride?: number,
 ): ActiveCaptionMatch | null {
   if (cues.length === 0) return null;
 
   const rawT = Math.max(0, Number.isFinite(currentTimeSeconds) ? currentTimeSeconds : 0);
-  const lead = getAdaptiveCaptionLeadSeconds(playbackRate);
-  const t = isPlaying || rawT >= 0.05 ? rawT + lead : rawT;
+  const lead =
+    typeof leadSecondsOverride === 'number' && Number.isFinite(leadSecondsOverride)
+      ? Math.max(0, leadSecondsOverride)
+      : isPlaying
+        ? getAdaptiveCaptionLeadSeconds(playbackRate)
+        : 0;
+  const t = rawT + lead;
 
   // Build strictly monotonic non-overlapping windows directly from exact cue start/end seconds
   const windows: Array<{
@@ -745,6 +758,7 @@ export function getWordByWordCueState(
   effectiveEndSeconds?: number,
   startSecondsOverride?: number,
   playbackRate = 1,
+  leadSecondsOverride?: number,
 ): WordByWordCueState {
   const words = cue.text
     .trim()
@@ -772,9 +786,12 @@ export function getWordByWordCueState(
       ? effectiveEndSeconds
       : parseTimestampToSeconds(cue.end_time);
   const duration = Math.max(0.08, rawEndSec - startSec);
+  const lead =
+    typeof leadSecondsOverride === 'number' && Number.isFinite(leadSecondsOverride)
+      ? Math.max(0, leadSecondsOverride)
+      : getAdaptiveCaptionLeadSeconds(playbackRate);
   const effectiveTimeSeconds =
-    Math.max(0, Number.isFinite(currentTimeSeconds) ? currentTimeSeconds : 0) +
-    getAdaptiveCaptionLeadSeconds(playbackRate);
+    Math.max(0, Number.isFinite(currentTimeSeconds) ? currentTimeSeconds : 0) + lead;
 
   // Direct audio-to-word timestamp lookup when WordTiming[] matches the cue's words
   if (
@@ -815,10 +832,14 @@ export function getWordByWordCueState(
   });
   const totalWeight = weights.reduce((sum, wt) => sum + wt, 0);
 
-  const estimatedSpokenSpan = Math.max(0.16, words.length * 0.22);
+  const estimatedSpokenSpan = Math.max(
+    0.16,
+    totalWeight * 0.055,
+    words.length * 0.24,
+  );
   const activeSpan = Math.min(
-    duration * 0.94,
-    Math.max(0.16, duration * 0.84, estimatedSpokenSpan),
+    duration * 0.88,
+    Math.max(0.16, duration * 0.58, estimatedSpokenSpan),
   );
   const elapsed = Math.max(0, effectiveTimeSeconds - startSec);
   const normalizedPos = Math.min(1, elapsed / activeSpan);

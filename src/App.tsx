@@ -497,7 +497,6 @@ export default function App() {
           syncSubscription();
           setPaywallOpen(true);
         }}
-        onResetTrial={handleResetTrial}
       />
 
       <input

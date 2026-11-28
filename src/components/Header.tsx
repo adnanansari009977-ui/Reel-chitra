@@ -1,5 +1,5 @@
 import React from 'react';
-import { Clapperboard, RotateCcw, Upload } from 'lucide-react';
+import { Clapperboard, Upload } from 'lucide-react';
 import { SubscriptionState } from '../utils/subscription';
 
 interface HeaderProps {
@@ -9,7 +9,6 @@ interface HeaderProps {
   onSelectJsonView: () => void;
   onTriggerUpload: () => void;
   onOpenPlanModal: () => void;
-  onResetTrial: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -19,7 +18,6 @@ export const Header: React.FC<HeaderProps> = ({
   onSelectJsonView,
   onTriggerUpload,
   onOpenPlanModal,
-  onResetTrial,
 }) => {
   const { isPro, isExpired, daysRemaining } = subscription;
 
@@ -107,21 +105,10 @@ export const Header: React.FC<HeaderProps> = ({
 
           <button
             type="button"
-            onClick={onResetTrial}
-            title="Reset free trial to 3/3 videos and clear lock state"
-            aria-label="Reset free trial to 3/3 videos"
-            className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold text-slate-200 hover:border-amber-400/50 hover:bg-white/10 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <RotateCcw className="h-3 w-3" aria-hidden="true" />
-            <span>Reset</span>
-          </button>
-
-          <button
-            type="button"
             onClick={onTriggerUpload}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-orange-500 via-rose-500 to-purple-600 px-3.5 sm:px-4 py-2 text-xs sm:text-sm font-semibold text-white shadow-md shadow-orange-500/25 hover:brightness-110 active:scale-[0.99] transition-all whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-400"
+            className="inline-flex items-center gap-2 rounded-xl border border-white/40 bg-gradient-to-r from-emerald-400 via-teal-300 to-cyan-400 px-4 sm:px-5 py-2 sm:py-2.5 text-xs sm:text-sm font-bold tracking-tight text-slate-950 shadow-[0_6px_22px_-4px_rgba(45,212,191,0.55)] hover:-translate-y-0.5 hover:brightness-105 hover:shadow-[0_10px_28px_-4px_rgba(45,212,191,0.7)] active:translate-y-0 active:scale-[0.98] transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
           >
-            <Upload className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
+            <Upload className="h-3.5 w-3.5 sm:h-4 sm:w-4 stroke-[2.5]" aria-hidden="true" />
             <span className="hidden sm:inline">Upload Video</span>
             <span className="sm:hidden">Upload</span>
           </button>

@@ -6,7 +6,6 @@ import {
 } from './captionContextVisuals';
 import {
   findActiveCaptionCue,
-  getAdaptiveCaptionLeadSeconds,
   getCaptionStyleVisualSpec,
   getDefaultFocusWordIndex,
   getWordByWordCueState,
@@ -16,6 +15,17 @@ import {
   VIDEO_ENHANCE_FILTER,
   VideoCaptionSettings,
 } from './videoCaptionConfig';
+
+function formatCanvasLetterSpacing(raw: string, fontSizePx: number): string {
+  const trimmed = raw.trim();
+  if (trimmed.endsWith('em')) {
+    const emVal = Number.parseFloat(trimmed.slice(0, -2));
+    if (Number.isFinite(emVal)) {
+      return `${(emVal * fontSizePx).toFixed(2)}px`;
+    }
+  }
+  return trimmed;
+}
 
 function drawRoundRect(
   ctx: CanvasRenderingContext2D,
@@ -56,6 +66,7 @@ export function drawCaptionOnCanvas(
     effectiveEndSeconds,
     startSecondsOverride,
     1,
+    0,
   );
   if (wordState.words.length === 0) return;
 
@@ -82,9 +93,11 @@ export function drawCaptionOnCanvas(
   const multiPopStepIndex = wordByWord ? globalWordOffset + activeMultiWordIdx : cueIndex;
   const multiPopSwatch = MULTI_POP_PALETTE[multiPopStepIndex % MULTI_POP_PALETTE.length];
 
-  const isPunchHighlight = settings.style === 'punch_highlight';
-  const isRedWhite = settings.style === 'red_white';
-  const useDualStyling = wordByWord || isPunchHighlight || isRedWhite;
+  const isComboFocus =
+    settings.style === 'punch_highlight' || settings.style === 'cobalt_white';
+  const isPodcastOrFire =
+    settings.style === 'podcast_gold' || settings.style === 'fire_orange';
+  const useDualStyling = wordByWord || isComboFocus || isPodcastOrFire;
   const fallbackFocusIdx = getDefaultFocusWordIndex(wordsToRender);
 
   const visualSpec = getCaptionStyleVisualSpec(settings.style);
@@ -107,10 +120,13 @@ export function drawCaptionOnCanvas(
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  if ('letterSpacing' in ctx) {
-    (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing =
-      visualSpec.letterSpacing;
-  }
+  const applyLetterSpacing = (sizePx: number) => {
+    if ('letterSpacing' in ctx) {
+      (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing =
+        formatCanvasLetterSpacing(visualSpec.letterSpacing, sizePx);
+    }
+  };
+  applyLetterSpacing(scaledFontSize);
 
   const maxLineWidth = canvasWidth * 0.86;
   const indexedWords = wordsToRender.map((word, idx) => {
@@ -118,14 +134,14 @@ export function drawCaptionOnCanvas(
       ? true
       : wordByWord
         ? idx === wordState.activeWordIndex
-        : (isPunchHighlight || isRedWhite) && idx === fallbackFocusIdx;
+        : (isComboFocus || isPodcastOrFire) && idx === fallbackFocusIdx;
     const text =
-      isPunchHighlight && isActive
+      isComboFocus && isActive
         ? word.toUpperCase()
         : visualSpec.uppercase
           ? word.toUpperCase()
           : word;
-    const weight = isPunchHighlight ? (isActive ? 900 : 700) : visualSpec.fontWeight;
+    const weight = isComboFocus ? (isActive ? 900 : 700) : visualSpec.fontWeight;
     const scale = isMultiPop
       ? visualSpec.activeScale
       : useDualStyling
@@ -143,7 +159,7 @@ export function drawCaptionOnCanvas(
   };
   const spaceMeasure = (baseSize: number) => {
     ctx.font = buildCanvasFont(baseSize);
-    return ctx.measureText(' ').width * (isPunchHighlight ? 1.3 : 1.15);
+    return ctx.measureText(' ').width * (isComboFocus ? 1.3 : 1.15);
   };
   const wrapWithFontSize = (size: number): WordToken[][] => {
     const sp = spaceMeasure(size);
@@ -169,6 +185,7 @@ export function drawCaptionOnCanvas(
   let lines = wrapWithFontSize(scaledFontSize);
   for (let step = 0; step < 4 && lines.length > 2 && scaledFontSize > 16; step++) {
     scaledFontSize = Math.max(16, Math.floor(scaledFontSize * 0.86));
+    applyLetterSpacing(scaledFontSize);
     lines = wrapWithFontSize(scaledFontSize);
   }
   ctx.font = buildCanvasFont(scaledFontSize);
@@ -181,11 +198,11 @@ export function drawCaptionOnCanvas(
 
   let blockCenterY: number;
   if (position === 'top') {
-    blockCenterY = canvasHeight * 0.1 + visualStripHeight + textBlockHeight / 2;
+    blockCenterY = canvasHeight * 0.07 + visualStripHeight + textBlockHeight / 2;
   } else if (position === 'middle') {
     blockCenterY = canvasHeight * 0.5 + visualStripHeight * 0.35;
   } else {
-    blockCenterY = canvasHeight * 0.84 - textBlockHeight / 2;
+    blockCenterY = canvasHeight * 0.80 - textBlockHeight / 2;
   }
 
   // Clamp vertically so text + context emoji NEVER leaves top or bottom edge of the video frame
@@ -209,11 +226,8 @@ export function drawCaptionOnCanvas(
       typeof startSecondsOverride === 'number' && Number.isFinite(startSecondsOverride)
         ? startSecondsOverride
         : 0;
-    const elapsedInCue = Math.max(
-      0,
-      currentTimeSeconds + getAdaptiveCaptionLeadSeconds(1) - cueStart,
-    );
-    const popProgress = Math.min(1, elapsedInCue / 0.18);
+    const elapsedInCue = Math.max(0, currentTimeSeconds - cueStart);
+    const popProgress = Math.min(1, elapsedInCue / 0.14);
     const popScale =
       popProgress < 0.7
         ? 0.74 + (popProgress / 0.7) * 0.32
@@ -237,21 +251,23 @@ export function drawCaptionOnCanvas(
 
   lines.forEach((lineTokens, idx) => {
     const y = startY + idx * lineHeight + lineHeight / 2;
-    const lineText = lineTokens.map((t) => t.text).join(' ');
-    const lineMetrics = ctx.measureText(lineText);
+    const tokenWidths = lineTokens.map((t) => measureTokenWidth(scaledFontSize, t));
+    const totalLineWidth =
+      tokenWidths.reduce((sum, w) => sum + w, 0) +
+      Math.max(0, lineTokens.length - 1) * spaceWidth;
 
     // Draw background box STRICTLY ONLY when settings.showBackgroundBox === true
     if (showBackgroundBox === true) {
       const padX = scaledFontSize * 0.42;
       const padY = scaledFontSize * 0.2;
-      const boxW = lineMetrics.width + padX * 2;
+      const boxW = totalLineWidth + padX * 2;
       const boxH = scaledFontSize * 1.18 + padY * 2;
       const boxX = canvasWidth / 2 - boxW / 2;
       const boxY = y - boxH / 2;
 
       ctx.fillStyle = highlightColor;
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.4)';
-      ctx.shadowBlur = Math.round(scaledFontSize * 0.2);
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
+      ctx.shadowBlur = Math.round(scaledFontSize * 0.22);
       ctx.shadowOffsetY = Math.round(scaledFontSize * 0.06);
       drawRoundRect(ctx, boxX, boxY, boxW, boxH, scaledFontSize * 0.24);
       ctx.fill();
@@ -260,10 +276,6 @@ export function drawCaptionOnCanvas(
       ctx.shadowOffsetY = 0;
     }
 
-    const tokenWidths = lineTokens.map((t) => measureTokenWidth(scaledFontSize, t));
-    const totalLineWidth =
-      tokenWidths.reduce((sum, w) => sum + w, 0) +
-      Math.max(0, lineTokens.length - 1) * spaceWidth;
     let cursorX = canvasWidth / 2 - totalLineWidth / 2;
 
     lineTokens.forEach((token, tokenIdx) => {
@@ -272,6 +284,7 @@ export function drawCaptionOnCanvas(
 
       ctx.save();
       ctx.font = buildCanvasFont(scaledFontSize, token.weight);
+      applyLetterSpacing(scaledFontSize);
       ctx.translate(wordCenterX, y);
       if (token.scale !== 1) {
         ctx.scale(token.scale, token.scale);
@@ -280,21 +293,12 @@ export function drawCaptionOnCanvas(
         ctx.globalAlpha = wordPalette.restingOpacity;
       }
 
-      // Subtle drop shadow + crisp black outline matching style's stroke weight
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.88)';
-      ctx.shadowBlur = Math.round(scaledFontSize * visualSpec.shadowBlurRatio);
-      ctx.shadowOffsetY = Math.round(scaledFontSize * 0.11);
-      ctx.lineWidth = outlineWidth;
-      ctx.lineJoin = 'round';
-      ctx.lineCap = 'round';
-      ctx.strokeStyle = '#000000';
-      ctx.strokeText(token.text, 0, 0);
-
-      // Tight high-contrast contact shadow or luminous neon bloom behind crisp fill
       const resolvedGlow = isMultiPop
         ? multiPopSwatch.glow
         : token.isActive || visualSpec.neonBloom
-          ? wordPalette.activeGlow
+          ? settings.style === 'slant_cyan' && !token.isActive
+            ? 'rgba(0, 245, 255, 0.5)'
+            : wordPalette.activeGlow
           : 'rgba(0, 0, 0, 0.94)';
       const resolvedFill = isMultiPop
         ? multiPopSwatch.color
@@ -303,26 +307,44 @@ export function drawCaptionOnCanvas(
             ? wordPalette.activeColor
             : wordPalette.restingColor
           : textColor;
-      ctx.shadowColor = resolvedGlow;
-      ctx.shadowBlur =
-        isMultiPop || token.isActive || visualSpec.neonBloom
-          ? Math.round(
-              scaledFontSize *
-                (isPunchHighlight && token.isActive
-                  ? 0.66
-                  : settings.style === 'slant_cyan'
-                    ? token.isActive
-                      ? 0.6
-                      : 0.36
-                    : visualSpec.neonBloom
-                      ? 0.48
-                      : 0.34),
-            )
-          : Math.round(scaledFontSize * 0.14);
-      ctx.shadowOffsetY =
-        isMultiPop || token.isActive || visualSpec.neonBloom
-          ? 0
-          : Math.round(scaledFontSize * 0.06);
+      const glowRadius = Math.round(
+        scaledFontSize *
+          (isComboFocus && token.isActive
+            ? 0.68
+            : settings.style === 'slant_cyan'
+              ? token.isActive
+                ? 0.62
+                : 0.38
+              : visualSpec.neonBloom
+                ? 0.5
+                : 0.36),
+      );
+
+      ctx.lineWidth = outlineWidth;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.miterLimit = 2;
+
+      // Pass 1: Luminous outer bloom radiating outside the outline (matching CSS text-shadow glow)
+      if (isMultiPop || token.isActive || visualSpec.neonBloom) {
+        ctx.shadowColor = resolvedGlow;
+        ctx.shadowBlur = glowRadius;
+        ctx.shadowOffsetY = 0;
+        ctx.strokeStyle = '#000000';
+        ctx.strokeText(token.text, 0, 0);
+      }
+
+      // Pass 2: Crisp solid black outline + deep contact drop shadow
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.96)';
+      ctx.shadowBlur = Math.round(scaledFontSize * visualSpec.shadowBlurRatio);
+      ctx.shadowOffsetY = Math.round(scaledFontSize * 0.11);
+      ctx.strokeStyle = '#000000';
+      ctx.strokeText(token.text, 0, 0);
+
+      // Pass 3: Pure, vibrant un-muddied color fill matching live CSS preview
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
       ctx.fillStyle = resolvedFill;
       ctx.fillText(token.text, 0, 0);
       ctx.restore();
@@ -394,17 +416,23 @@ export async function exportCaptionedVideo(
 
   if (typeof document !== 'undefined' && 'fonts' in document) {
     try {
+      const activeSpec = getCaptionStyleVisualSpec(settings.style);
+      const activePrefix = activeSpec.fontStyle === 'italic' ? 'italic ' : '';
       await Promise.race([
         Promise.all([
+          document.fonts.ready,
+          document.fonts.load(`${activePrefix}${activeSpec.fontWeight} 36px ${activeSpec.fontFamily}`),
           document.fonts.load('600 32px Montserrat'),
           document.fonts.load('700 32px Montserrat'),
+          document.fonts.load('800 32px Montserrat'),
           document.fonts.load('900 32px Montserrat'),
           document.fonts.load('italic 900 32px Montserrat'),
           document.fonts.load('400 32px Anton'),
-          document.fonts.load('800 32px "Bricolage Grotesque"'),
+          document.fonts.load('italic 800 32px "Playfair Display"'),
+          document.fonts.load('700 32px "Noto Sans Devanagari"'),
           document.fonts.load('700 32px Poppins'),
         ]),
-        new Promise((r) => setTimeout(r, 800)),
+        new Promise((r) => setTimeout(r, 2500)),
       ]);
     } catch {
       // Proceed cleanly with fallback display font if font preload fails
@@ -454,7 +482,7 @@ export async function exportCaptionedVideo(
   const combinedStream = new MediaStream(combinedTracks);
   const { mimeType, extension } = selectSupportedMimeType();
   const recorder = mimeType
-    ? new MediaRecorder(combinedStream, { mimeType, videoBitsPerSecond: 3_500_000 })
+    ? new MediaRecorder(combinedStream, { mimeType, videoBitsPerSecond: 5_000_000 })
     : new MediaRecorder(combinedStream);
 
   const chunks: BlobPart[] = [];
@@ -465,11 +493,21 @@ export async function exportCaptionedVideo(
   };
 
   return new Promise<{ blob: Blob; filename: string }>((resolve, reject) => {
+    type VideoWithVfc = HTMLVideoElement & {
+      requestVideoFrameCallback?: (cb: (now: number, meta: { mediaTime: number }) => void) => number;
+      cancelVideoFrameCallback?: (id: number) => void;
+    };
+    const typedVideo = video as VideoWithVfc;
     let rafId = 0;
+    let vfcId: number | null = null;
     let finished = false;
+    let stopScheduled = false;
 
     const cleanup = () => {
       if (rafId) cancelAnimationFrame(rafId);
+      if (vfcId !== null && typeof typedVideo.cancelVideoFrameCallback === 'function') {
+        typedVideo.cancelVideoFrameCallback(vfcId);
+      }
       video.pause();
       video.removeAttribute('src');
       video.load();
@@ -542,14 +580,10 @@ export async function exportCaptionedVideo(
       runningWordCount += cue.text.trim().split(/\s+/).filter(Boolean).length;
     }
 
-    const renderFrame = () => {
-      if (finished) return;
-      const renderTime = Math.max(
-        0,
-        Number.isFinite(video.currentTime) ? video.currentTime : 0,
-      );
+    const paintFrameAtTime = (frameTimeSec: number) => {
+      const renderTime = Math.max(0, Number.isFinite(frameTimeSec) ? frameTimeSec : 0);
       drawSourceFrame();
-      const active = findActiveCaptionCue(exportCues, renderTime, true, 1);
+      const active = findActiveCaptionCue(exportCues, renderTime, true, 1, 0);
       if (active) {
         drawCaptionOnCanvas(
           ctx,
@@ -565,83 +599,125 @@ export async function exportCaptionedVideo(
           active.index,
         );
       }
+      return renderTime;
+    };
+
+    const scheduleStop = () => {
+      if (stopScheduled || finished) return;
+      stopScheduled = true;
+      paintFrameAtTime(duration);
+      window.setTimeout(() => {
+        if (!finished && recorder.state !== 'inactive') {
+          recorder.stop();
+        }
+      }, 60);
+    };
+
+    const renderFrame = (exactMediaTime?: number) => {
+      if (finished || stopScheduled) return;
+      const candidateTime =
+        typeof exactMediaTime === 'number' && Number.isFinite(exactMediaTime)
+          ? exactMediaTime
+          : video.currentTime;
+      const renderTime = paintFrameAtTime(candidateTime);
       const pct = Math.min(99, Math.round((renderTime / duration) * 100));
       onProgress?.(pct);
 
       if (video.ended || renderTime >= duration - 0.03) {
-        if (recorder.state !== 'inactive') {
-          recorder.stop();
-        }
+        scheduleStop();
         return;
       }
-      rafId = requestAnimationFrame(renderFrame);
+      rafId = requestAnimationFrame(() => renderFrame());
+    };
+
+    const hookVideoFrameCallback = () => {
+      if (typeof typedVideo.requestVideoFrameCallback !== 'function') return;
+      const onVfc = (_now: number, meta: { mediaTime: number }) => {
+        if (finished || stopScheduled) return;
+        paintFrameAtTime(meta.mediaTime);
+        const pct = Math.min(99, Math.round((meta.mediaTime / duration) * 100));
+        onProgress?.(pct);
+        if (video.ended || meta.mediaTime >= duration - 0.03) {
+          scheduleStop();
+          return;
+        }
+        vfcId = typedVideo.requestVideoFrameCallback!(onVfc);
+      };
+      vfcId = typedVideo.requestVideoFrameCallback(onVfc);
     };
 
     video.defaultPlaybackRate = 1;
     video.playbackRate = 1;
-    video.currentTime = 0;
     video.onended = () => {
-      if (!finished && recorder.state !== 'inactive') {
-        drawSourceFrame();
-        const active = findActiveCaptionCue(exportCues, duration, true, 1);
-        if (active) {
-          drawCaptionOnCanvas(
-            ctx,
-            width,
-            height,
-            active.cue,
-            settings,
-            duration,
-            active.effectiveEndSeconds,
-            active.startSeconds,
-            settings.showContextVisuals ? (contextVisualsByIndex[active.index] ?? null) : null,
-            cueWordOffsets[active.index] ?? 0,
-            active.index,
-          );
-        }
-        recorder.stop();
-      }
+      scheduleStop();
     };
 
-    const startSyncedRecording = () => {
+    const beginSyncedCapture = async () => {
       if (finished) return;
-      drawSourceFrame();
-      if (recorder.state === 'inactive') {
-        recorder.start(250);
+
+      // Ensure video is cleanly rewound to frame 0 before starting MediaRecorder
+      if (Math.abs(video.currentTime) > 0.02) {
+        await new Promise<void>((resSeek) => {
+          let settledSeek = false;
+          const finishSeek = () => {
+            if (settledSeek) return;
+            settledSeek = true;
+            video.removeEventListener('seeked', finishSeek);
+            resSeek();
+          };
+          video.addEventListener('seeked', finishSeek, { once: true });
+          window.setTimeout(finishSeek, 500);
+          video.currentTime = 0;
+        });
       }
-      rafId = requestAnimationFrame(renderFrame);
+
+      // Resume AudioContext BEFORE video.play() so audio and video tracks start aligned at t=0
+      if (audioCtx && audioCtx.state === 'suspended') {
+        await Promise.race([
+          audioCtx.resume().catch(() => undefined),
+          new Promise<void>((r) => setTimeout(r, 300)),
+        ]);
+      }
+
+      paintFrameAtTime(0);
+
+      const startPlaybackLoops = () => {
+        if (finished) return;
+        if (recorder.state === 'inactive') {
+          recorder.start(100);
+        }
+        if (typeof typedVideo.requestVideoFrameCallback === 'function') {
+          hookVideoFrameCallback();
+        } else {
+          rafId = requestAnimationFrame(() => renderFrame());
+        }
+      };
+
+      try {
+        await video.play();
+        startPlaybackLoops();
+      } catch {
+        video.muted = true;
+        try {
+          await video.play();
+          startPlaybackLoops();
+        } catch (playErr) {
+          if (!finished) {
+            finished = true;
+            if (recorder.state !== 'inactive') recorder.stop();
+            cleanup();
+            reject(
+              new Error(
+                playErr instanceof Error
+                  ? playErr.message
+                  : 'Browser blocked video playback for export.',
+              ),
+            );
+          }
+        }
+      }
     };
 
-    void video
-      .play()
-      .then(() => {
-        if (audioCtx && audioCtx.state === 'suspended') {
-          void audioCtx.resume().catch(() => undefined);
-        }
-        startSyncedRecording();
-      })
-      .catch(() => {
-        // Retry muted playback if unmuted playback was blocked
-        video.muted = true;
-        void video
-          .play()
-          .then(() => {
-            startSyncedRecording();
-          })
-          .catch((playErr) => {
-            if (!finished) {
-              finished = true;
-              if (recorder.state !== 'inactive') recorder.stop();
-              cleanup();
-              reject(
-                new Error(
-                  playErr instanceof Error
-                    ? playErr.message
-                    : 'Browser blocked video playback for export.',
-                ),
-              );
-            }
-          });
-      });
+    void beginSyncedCapture();
   });
 }
