@@ -7,39 +7,39 @@ import {
 
 const VIBE_DEFAULT_CAPTIONS: Record<string, string[]> = {
   'Story / Facts': [
-    '99% logon ko yeh baat nahi pata thi 🤯',
-    'Iske peeche ki asli kahani suno',
-    'End wala fact sabse shocking hai!',
-    'Save karo aur kisi ek dost ko bhejo 📌',
-    'Aisi aur real stories ke liye follow karo',
+    '99% log nahi jaante 🤯',
+    'Asli kahani suno ab',
+    'End fact shocking hai!',
+    'Save aur share karo 📌',
+    'Aisi stories ke liye follow',
   ],
   'Comedy / Skit': [
-    'Wait for the twist at the end 😂',
-    'Har dost ke saath yahi scene hota hai!',
-    'Sach bolo, tumhare saath bhi hua hai na?',
-    'Reaction miss mat karna bhai 💀',
-    'Tag karo apne us dost ko abhi!',
+    'End ka twist dekho 😂',
+    'Har dost ka scene!',
+    'Sach bolo hua na?',
+    'Reaction miss mat karna 💀',
+    'Dost ko tag karo!',
   ],
   'Shayari / Motivation': [
-    'Waqt badalta hai, bas rukna mat',
-    'Khamoshi se mehnat karo, shor khud machega',
-    'Har girawat ek nayi udaan sikhati hai 🕊️',
-    'Dil ki baat seedhi alfaazon mein ❤️',
-    'Agar feel aaya toh share zaroor karna',
+    'Waqt badalta zaroor hai',
+    'Khamoshi se mehnat karo',
+    'Har girawat nayi udaan 🕊️',
+    'Dil ki seedhi baat ❤️',
+    'Feel aaye toh share',
   ],
   'Vlog / Lifestyle': [
-    'Aaj ka din kuch khaas tha',
-    'Choti khushiyan hi life banati hain',
-    'Behind the scenes real moments 🎥',
-    'Aise hi vibes ke liye follow karo',
-    'End part sabse best hai, miss mat karna!',
+    'Aaj ka din khaas',
+    'Choti khushiyan real hain',
+    'Behind the scenes 🎥',
+    'Daily vibes ke liye follow',
+    'End part best hai!',
   ],
   'Auto Detect': [
-    'First second se end tak vibe check',
-    'Yeh moment bilkul miss mat karna 🔥',
-    'Real energy, zero filter, pure feel 💯',
-    'Dekho kaise har frame story bolta hai',
-    'Save & share karo agar pasand aaya ❤️',
+    'Start se end vibe',
+    'Yeh moment miss mat 🔥',
+    'Real energy zero filter 💯',
+    'Har frame story bolta',
+    'Pasand aaye toh share ❤️',
   ],
 };
 
@@ -53,12 +53,18 @@ export function formatSecondsMmSs(totalSeconds: number): string {
 function shortenToSubtitleLine(raw: string): string {
   const cleaned = raw.replace(/\s+/g, ' ').trim();
   if (!cleaned) return '';
-  if (cleaned.length <= 72) return cleaned;
-  const firstClause = cleaned.split(/[.!?|]/)[0]?.trim() ?? '';
-  if (firstClause.length >= 12 && firstClause.length <= 72) {
-    return firstClause;
+  const words = cleaned.split(' ').filter(Boolean);
+  const picked: string[] = [];
+  for (const w of words) {
+    const next = [...picked, w].join(' ');
+    if (picked.length >= 4 || (picked.length >= 2 && next.length > 25)) {
+      break;
+    }
+    picked.push(w);
   }
-  return `${cleaned.slice(0, 68).trim()}...`;
+  const result = picked.join(' ').trim();
+  if (result.length <= 26) return result;
+  return result.slice(0, 25).trim();
 }
 
 export interface EnsureAutoCaptionsInput {
@@ -81,20 +87,26 @@ const HINGLISH_SPELLING_MAP: Record<string, string> = {
   naheen: 'nahi',
   nahee: 'nahi',
   nahii: 'nahi',
+  nhi: 'nahi',
   kyaa: 'kya',
   bhaai: 'bhai',
   bhaiyaa: 'bhaiya',
   aapkaa: 'aapka',
   tumhaaraa: 'tumhara',
   humaaraa: 'humara',
+  hamaara: 'humara',
   achhaa: 'accha',
   acchaa: 'accha',
+  achha: 'accha',
   zyaadaa: 'zyada',
   jyaadaa: 'zyada',
+  jyada: 'zyada',
   kyoon: 'kyun',
+  kyon: 'kyun',
   kyoonki: 'kyunki',
   kyonki: 'kyunki',
   paanii: 'paani',
+  pani: 'paani',
   khaanaa: 'khaana',
   raastaa: 'raasta',
   ladkaa: 'ladka',
@@ -115,9 +127,26 @@ const HINGLISH_SPELLING_MAP: Record<string, string> = {
   samjhaa: 'samjha',
   huun: 'hoon',
   hooon: 'hoon',
+  hun: 'hoon',
+  haii: 'hai',
+  hainn: 'hain',
   yaaar: 'yaar',
   bahoot: 'bahut',
+  bohot: 'bahut',
+  bhut: 'bahut',
   doost: 'dost',
+  fir: 'phir',
+  pehli: 'pehli',
+  pahle: 'pehle',
+  yahaan: 'yahan',
+  wahaan: 'wahan',
+  kahaan: 'kahan',
+  jahaan: 'jahan',
+  kahaani: 'kahani',
+  zindagii: 'zindagi',
+  matlabb: 'matlab',
+  suno0: 'suno',
+  dekhoo: 'dekho',
 };
 
 function applyCasePattern(source: string, target: string): string {
@@ -133,6 +162,7 @@ export function normalizeNaturalHinglishSpelling(text: string): string {
     .replace(/[\u200B-\u200D\uFEFF]/g, '')
     .replace(/\s+/g, ' ')
     .replace(/\s+([,.!?])/g, '$1')
+    .replace(/([,!?])([^\s\d])/g, '$1 $2')
     .trim();
 
   return sanitized.replace(/\b([a-zA-Z]+)\b/g, (match) => {
@@ -162,25 +192,46 @@ function formatCueSecondsPrecise(seconds: number): string {
 }
 
 function splitWordGroupsForTwoLines(words: string[]): string[][] {
-  if (words.length <= 3) {
+  const MAX_WORDS_PER_CUE = 4;
+  const MAX_CHARS_PER_CUE = 25;
+
+  const joinedAll = words.join(' ');
+  if (words.length <= MAX_WORDS_PER_CUE && joinedAll.length <= MAX_CHARS_PER_CUE) {
     return [words];
   }
 
-  // Balanced chunks of 2-3 words (never 4+ words) so big chunky display text fits cleanly
+  // Strictly pack segments to max 3-4 words and <=25 chars so live & exported captions stay 1-2 lines max
   const groups: string[][] = [];
-  let idx = 0;
-  while (idx < words.length) {
-    const remaining = words.length - idx;
-    let take = 3;
-    if (remaining <= 3) {
-      take = remaining;
-    } else if (remaining === 4) {
-      take = 2; // 2 + 2
-    } else if (remaining === 7) {
-      take = 3; // 3 + 2 + 2
+  let current: string[] = [];
+
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    const nextCandidate = current.length === 0 ? word : `${current.join(' ')} ${word}`;
+    const exceedsWordCap = current.length >= MAX_WORDS_PER_CUE;
+    const exceedsCharCap = current.length > 0 && nextCandidate.length > MAX_CHARS_PER_CUE;
+
+    if (exceedsWordCap || exceedsCharCap) {
+      groups.push(current);
+      current = [word];
+    } else {
+      current.push(word);
     }
-    groups.push(words.slice(idx, idx + take));
-    idx += take;
+  }
+  if (current.length > 0) {
+    // Rebalance if last chunk is a tiny 1-word orphan and previous chunk has <=3 words and fits within 25 chars
+    if (groups.length > 0 && current.length === 1) {
+      const prev = groups[groups.length - 1];
+      if (prev.length >= 3) {
+        const moved = prev[prev.length - 1];
+        const candidatePrev = prev.slice(0, -1);
+        const candidateLast = [moved, ...current];
+        if (candidateLast.join(' ').length <= MAX_CHARS_PER_CUE && candidatePrev.length >= 2) {
+          groups[groups.length - 1] = candidatePrev;
+          current = candidateLast;
+        }
+      }
+    }
+    groups.push(current);
   }
   return groups;
 }
@@ -268,17 +319,17 @@ export function ensureAutoCaptions(input: EnsureAutoCaptionsInput): AutoCaptionC
     }
   });
 
-  if (parsedCues.length >= 2) {
+  if (parsedCues.length >= 4) {
     return parsedCues;
   }
 
-  // Build clean fallback lines from hooks, captions, moments, and selected vibe
+  // Build clean fallback lines from hooks, captions, moments, and selected vibe (guarantee 4-6 lines)
   const candidates: string[] = [];
   const seen = new Set<string>(parsedCues.map((c) => c.text.toLowerCase()));
 
   const addCandidate = (raw: unknown) => {
     if (typeof raw !== 'string') return;
-    const line = shortenToSubtitleLine(raw);
+    const line = normalizeNaturalHinglishSpelling(shortenToSubtitleLine(raw));
     if (!line) return;
     const key = line.toLowerCase();
     if (seen.has(key)) return;
@@ -287,7 +338,7 @@ export function ensureAutoCaptions(input: EnsureAutoCaptionsInput): AutoCaptionC
   };
 
   if (Array.isArray(input.hooks)) {
-    input.hooks.slice(0, 3).forEach(addCandidate);
+    input.hooks.slice(0, 4).forEach(addCandidate);
   }
 
   if (input.captions && typeof input.captions === 'object') {
@@ -311,19 +362,25 @@ export function ensureAutoCaptions(input: EnsureAutoCaptionsInput): AutoCaptionC
       : 'Auto Detect';
   VIBE_DEFAULT_CAPTIONS[vibeKey].forEach(addCandidate);
 
+  // If still fewer than 4 unique lines, guarantee from Auto Detect defaults
+  if (parsedCues.length + candidates.length < 4) {
+    VIBE_DEFAULT_CAPTIONS['Auto Detect'].forEach(addCandidate);
+  }
+
+  const targetCount = Math.max(4, Math.min(6, parsedCues.length + candidates.length));
   const combinedTexts = [
     ...parsedCues.map((c) => c.text),
     ...candidates,
-  ].slice(0, 6);
+  ].slice(0, targetCount);
 
   const step = totalSec / Math.max(1, combinedTexts.length);
-  return combinedTexts.flatMap((text, idx) => {
+  return combinedTexts.map((text, idx) => {
     const startSec = idx * step;
-    const endSec = Math.min(totalSec, Math.max(startSec + 0.2, (idx + 1) * step));
-    return splitOversizedCue({
+    const endSec = Math.min(totalSec, Math.max(startSec + 0.25, (idx + 1) * step));
+    return {
       start_time: formatCueSecondsPrecise(startSec),
       end_time: formatCueSecondsPrecise(endSec),
       text,
-    });
+    };
   });
 }

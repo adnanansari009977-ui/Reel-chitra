@@ -2,8 +2,8 @@ import { AutoCaptionCue, WordTiming } from '../types/creator';
 import { parseTimestampToSeconds } from './videoCaptionConfig';
 
 const MAX_SOURCE_BYTES_FOR_AUDIO = 95 * 1024 * 1024;
-const MAX_AUDIO_DURATION_SECONDS = 75;
-const TARGET_SAMPLE_RATE = 14000;
+const MAX_AUDIO_DURATION_SECONDS = 65;
+const TARGET_SAMPLE_RATE = 16000;
 const ENERGY_FRAME_DURATION_SEC = 0.02;
 
 function writeAsciiString(view: DataView, offset: number, str: string) {
@@ -293,49 +293,64 @@ export function buildAudioAlignedWords(
   });
   const totalCharWeight = charWeights.reduce((acc, w) => acc + w, 0);
 
+  let effectiveStart = safeStart;
   let effectiveVoicedSpan = Math.min(
-    dur * 0.88,
-    Math.max(0.14, dur * 0.58, totalCharWeight * 0.055, tokens.length * 0.22),
+    dur * 0.94,
+    Math.max(0.16, dur * 0.84, totalCharWeight * 0.062, tokens.length * 0.26),
   );
 
   const canInspectAudio =
     Boolean(profile) &&
     profile!.rmsFrames.length > 0 &&
-    dur >= 0.45 &&
-    safeStart < profile!.durationSec - 0.08;
+    dur >= 0.36 &&
+    safeStart < profile!.durationSec - 0.06;
 
   if (canInspectAudio && profile) {
     const { rmsFrames, frameDurationSec, noiseFloor, peakRms, speechThresh } = profile;
     const fStart = Math.max(0, Math.floor(safeStart / frameDurationSec));
     const fEnd = Math.min(rmsFrames.length - 1, Math.ceil(safeEnd / frameDurationSec));
-    const quietFloor = Math.max(noiseFloor * 1.5, peakRms * 0.06, speechThresh * 0.58);
+    const quietFloor = Math.max(noiseFloor * 1.45, peakRms * 0.06, speechThresh * 0.56);
 
-    // Find last active voiced frame inside this cue so trailing pauses don't stretch word timing
+    // Find both first and last active voiced frame inside this cue so leading/trailing pauses don't skew word sync
+    let firstVoicedFrame = -1;
     let lastVoicedFrame = fStart;
     let silentRun = 0;
     let hasRealPause = false;
-    const minPauseFrames = Math.round(0.14 / frameDurationSec);
+    const minPauseFrames = Math.round(0.12 / frameDurationSec);
     const frameMask: number[] = [];
 
     for (let f = fStart; f <= fEnd; f++) {
       const voiced = rmsFrames[f] > quietFloor;
       if (voiced) {
+        if (firstVoicedFrame === -1) firstVoicedFrame = f;
         lastVoicedFrame = f;
         silentRun = 0;
-        frameMask.push(1.0);
+        frameMask.push(Math.max(0.45, Math.min(1.4, rmsFrames[f] / Math.max(0.01, peakRms * 0.45))));
       } else {
         silentRun++;
         if (silentRun >= minPauseFrames) hasRealPause = true;
-        frameMask.push(0.08);
+        frameMask.push(0.06);
+      }
+    }
+
+    if (firstVoicedFrame > fStart + 2) {
+      const candidateStart = firstVoicedFrame * frameDurationSec;
+      if (candidateStart < safeEnd - 0.22) {
+        effectiveStart = candidateStart;
       }
     }
 
     const lastVoicedSec = Math.min(safeEnd, (lastVoicedFrame + 1) * frameDurationSec);
-    if (lastVoicedSec >= safeStart + 0.16 && lastVoicedSec < safeEnd - 0.12) {
-      effectiveVoicedSpan = Math.min(effectiveVoicedSpan, lastVoicedSec - safeStart);
+    if (lastVoicedSec >= effectiveStart + 0.16) {
+      const activeAudioSpan = lastVoicedSec - effectiveStart;
+      if (lastVoicedSec < safeEnd - 0.1) {
+        effectiveVoicedSpan = Math.max(0.16, activeAudioSpan);
+      } else {
+        effectiveVoicedSpan = Math.min(safeEnd - effectiveStart, Math.max(effectiveVoicedSpan, activeAudioSpan * 0.94));
+      }
     }
 
-    if (hasRealPause && dur >= 0.7 && frameMask.length >= 4) {
+    if (hasRealPause && dur >= 0.65 && frameMask.length >= 4) {
       const cumMass: number[] = [0];
       for (let i = 0; i < frameMask.length; i++) {
         cumMass.push(cumMass[i] + frameMask[i]);
@@ -358,10 +373,10 @@ export function buildAudioAlignedWords(
       const mapped: WordTiming[] = [];
       let cumChar = 0;
       for (let i = 0; i < tokens.length; i++) {
-        const startFrac = (cumChar / totalCharWeight) * 0.84;
+        const startFrac = cumChar / totalCharWeight;
         cumChar += charWeights[i];
-        const endFrac = i === tokens.length - 1 ? 1 : (cumChar / totalCharWeight) * 0.84;
-        let wStart = i === 0 ? safeStart : timeAtFraction(startFrac);
+        const endFrac = i === tokens.length - 1 ? 1 : cumChar / totalCharWeight;
+        let wStart = i === 0 ? Math.max(safeStart, effectiveStart) : timeAtFraction(startFrac);
         if (i > 0) {
           wStart = Math.max(mapped[i - 1].start + 0.04, wStart);
         }
@@ -385,8 +400,8 @@ export function buildAudioAlignedWords(
     const startFrac = cum / totalCharWeight;
     cum += charWeights[i];
     const endFrac = cum / totalCharWeight;
-    const wStart = i === 0 ? safeStart : safeStart + startFrac * effectiveVoicedSpan;
-    const wEnd = i === tokens.length - 1 ? safeEnd : safeStart + endFrac * effectiveVoicedSpan;
+    const wStart = i === 0 ? effectiveStart : effectiveStart + startFrac * effectiveVoicedSpan;
+    const wEnd = i === tokens.length - 1 ? safeEnd : effectiveStart + endFrac * effectiveVoicedSpan;
     result.push({
       word: tokens[i],
       start: Number(wStart.toFixed(3)),
@@ -572,7 +587,7 @@ export async function extractCompressedAudioWav(
   try {
     const arrayBuffer = await file.arrayBuffer();
     audioCtx = new AudioCtxClass();
-    const decoded = await audioCtx.decodeAudioData(arrayBuffer.slice(0));
+    const decoded = await audioCtx.decodeAudioData(arrayBuffer);
 
     if (!decoded || decoded.duration <= 0.25 || decoded.numberOfChannels === 0) {
       return null;

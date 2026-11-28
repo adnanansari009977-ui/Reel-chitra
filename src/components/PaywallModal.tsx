@@ -14,7 +14,6 @@ interface PaywallModalProps {
   subscription: SubscriptionState;
   onClose: () => void;
   onActivatePro: (utr: string) => void;
-  onResetTrialDemo: () => void;
 }
 
 const DEFAULT_UPI_INTENT_URL = buildUpiIntentUrl('upi://pay');
@@ -68,7 +67,6 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
   subscription,
   onClose,
   onActivatePro,
-  onResetTrialDemo,
 }) => {
   const [copiedUpi, setCopiedUpi] = useState(false);
   const [utrInput, setUtrInput] = useState('');
@@ -233,17 +231,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
               )}
             </div>
 
-            <div className="flex items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  onResetTrialDemo();
-                  onClose();
-                }}
-                className="text-xs font-medium text-slate-400 hover:text-slate-200 underline underline-offset-2 cursor-pointer"
-              >
-                Reset Trial (Dev Test)
-              </button>
+            <div className="flex items-center justify-end gap-3">
               <button
                 type="button"
                 onClick={onClose}
@@ -384,7 +372,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
               )}
             </form>
 
-            {/* Interactive Payment App Buttons + Understated Dev Reset */}
+            {/* Interactive Payment App Buttons */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3 text-[11px]">
               <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Choose UPI app">
                 {PAYMENT_APPS.map((app) => {
@@ -407,16 +395,6 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
                   );
                 })}
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  onResetTrialDemo();
-                  onClose();
-                }}
-                className="font-medium text-slate-400 hover:text-slate-200 underline underline-offset-2 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Reset Trial (Dev Test)
-              </button>
             </div>
           </div>
         )}

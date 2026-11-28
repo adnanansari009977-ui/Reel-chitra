@@ -19,24 +19,30 @@ import {
   X,
 } from 'lucide-react';
 import { AutoCaptionCue } from '../types/creator';
-import { selectContextVisualsForCues } from '../utils/captionContextVisuals';
+import {
+  MatchedCaptionContextVisual,
+  selectContextVisualsForCues,
+} from '../utils/captionContextVisuals';
 import {
   ActiveCaptionMatch,
   BRIGHT_COLOR_SWATCHES,
   DEFAULT_VIDEO_CAPTION_SETTINGS,
-  findActiveCaptionCue,
+  findActiveCaptionCueFast,
+  formatSecondsToCueTimestamp,
   getCaptionStyleVisualSpec,
   getDefaultFocusWordIndex,
-  getWordByWordCueState,
+  getWordProgressFast,
   MULTI_POP_PALETTE,
   normalizeCuesToDuration,
   parseTimestampToSeconds,
+  precomputeCaptionWindows,
   remapWordTimings,
   resolveCaptionWordColors,
   VIDEO_CAPTION_STYLES,
   VIDEO_ENHANCE_FILTER,
   VideoCaptionPosition,
   VideoCaptionSettings,
+  VideoCaptionStyleId,
   WordByWordCueState,
 } from '../utils/videoCaptionConfig';
 import { exportCaptionedVideo } from '../utils/videoExporter';
@@ -96,6 +102,406 @@ export function buildSrtContent(cues: AutoCaptionCue[]): string {
     .concat('\n');
 }
 
+async function copyTextSafely(text: string): Promise<boolean> {
+  if (!text) return false;
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to textarea fallback on mobile / restricted webviews
+    }
+  }
+  if (typeof document === 'undefined') return false;
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.setAttribute('readonly', '');
+  textarea.style.position = 'fixed';
+  textarea.style.opacity = '0';
+  textarea.style.pointerEvents = 'none';
+  document.body.appendChild(textarea);
+  textarea.select();
+  textarea.setSelectionRange(0, text.length);
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch {
+    ok = false;
+  }
+  document.body.removeChild(textarea);
+  return ok;
+}
+
+interface CaptionStyleSelectorGridProps {
+  selectedStyle: VideoCaptionStyleId;
+  onSelectStyle: (
+    styleId: VideoCaptionStyleId,
+    defaultTextColor: string,
+    defaultHighlightColor: string,
+    defaultBackgroundBox: boolean,
+  ) => void;
+}
+
+const CaptionStyleSelectorGrid = React.memo<CaptionStyleSelectorGridProps>(
+  ({ selectedStyle, onSelectStyle }) => (
+    <div className="grid grid-cols-2 gap-2">
+      {VIDEO_CAPTION_STYLES.slice(0, 8).map((styleOpt) => {
+        const selected = selectedStyle === styleOpt.id;
+        const cardSpec = getCaptionStyleVisualSpec(styleOpt.id);
+        const cardFontSize = Math.round(13.5 * cardSpec.sizeMultiplier);
+        const cardStroke = Math.max(1.5, Number((cardFontSize * cardSpec.strokeRatio).toFixed(1)));
+        const isHighContrastBox = styleOpt.id === 'high_contrast_box';
+        return (
+          <button
+            key={styleOpt.id}
+            type="button"
+            aria-pressed={selected}
+            onClick={() =>
+              onSelectStyle(
+                styleOpt.id,
+                styleOpt.defaultTextColor,
+                styleOpt.defaultHighlightColor,
+                styleOpt.defaultBackgroundBox,
+              )
+            }
+            className={`group relative flex flex-col overflow-hidden rounded-xl border text-left transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 ${
+              selected
+                ? 'border-slate-900 ring-2 ring-slate-900 shadow-sm'
+                : 'border-slate-200 bg-white hover:border-slate-300 hover:shadow-xs'
+            }`}
+          >
+            <div className="relative flex h-12 w-full items-center justify-center overflow-hidden bg-gradient-to-br from-[#070B14] via-slate-950 to-[#0B1120] px-1.5">
+              {selected && (
+                <span
+                  className="absolute right-1.5 top-1.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-orange-600 text-white shadow-xs"
+                  aria-hidden="true"
+                >
+                  <Check className="h-2.5 w-2.5 stroke-[3]" />
+                </span>
+              )}
+              <div
+                className={`flex items-baseline justify-center gap-1 select-none whitespace-nowrap ${
+                  isHighContrastBox
+                    ? 'rounded-md border border-slate-700/80 bg-[#0F172A] px-2 py-1 shadow-xs'
+                    : ''
+                }`}
+                style={{
+                  fontFamily: cardSpec.fontFamily,
+                  fontWeight: cardSpec.fontWeight,
+                  fontStyle: cardSpec.fontStyle,
+                  textTransform: cardSpec.uppercase ? 'uppercase' : 'none',
+                  fontSize: `${cardFontSize}px`,
+                  lineHeight: 1.08,
+                  letterSpacing: cardSpec.letterSpacing,
+                  paintOrder: 'stroke fill',
+                  WebkitTextStroke: `${cardStroke}px #000000`,
+                  textShadow: cardSpec.neonBloom
+                    ? `0 2px 5px rgba(0,0,0,0.96), 0 0 12px ${styleOpt.defaultTextColor}`
+                    : '0 2px 5px rgba(0,0,0,0.96)',
+                }}
+              >
+                {styleOpt.id === 'saffron_glow' && (
+                  <>
+                    <span style={{ color: '#FFFFFF' }}>ASLI</span>
+                    <span
+                      style={{
+                        color: '#FFB800',
+                        textShadow: '0 2px 6px rgba(0,0,0,0.98), 0 0 14px rgba(255,184,0,0.88)',
+                      }}
+                    >
+                      GOLD
+                    </span>
+                  </>
+                )}
+                {styleOpt.id === 'bold_punchy' && (
+                  <span
+                    style={{
+                      color: '#65FF3B',
+                      textShadow: '0 2px 5px rgba(0,0,0,0.96), 0 0 10px rgba(101,255,59,0.5)',
+                    }}
+                  >
+                    WALA HU
+                  </span>
+                )}
+                {styleOpt.id === 'neon_pop' && (
+                  <>
+                    <span style={{ color: '#FFFFFF' }}>FAST</span>
+                    <span
+                      style={{
+                        color: '#00F5FF',
+                        textShadow: '0 2px 6px rgba(0,0,0,0.98), 0 0 14px rgba(0,245,255,0.88)',
+                      }}
+                    >
+                      TRACK
+                    </span>
+                  </>
+                )}
+                {styleOpt.id === 'desi_viral' && (
+                  <>
+                    <span style={{ color: '#FFFFFF' }}>SUNO</span>
+                    <span
+                      style={{
+                        color: '#FF7A1A',
+                        textShadow: '0 2px 6px rgba(0,0,0,0.98), 0 0 12px rgba(255,122,26,0.82)',
+                      }}
+                    >
+                      YAAR
+                    </span>
+                  </>
+                )}
+                {styleOpt.id === 'high_contrast_box' && (
+                  <>
+                    <span style={{ color: '#FFFFFF' }}>Real</span>
+                    <span style={{ color: '#FFD000' }}>Story</span>
+                  </>
+                )}
+                {styleOpt.id === 'multi_pop' && (
+                  <>
+                    <span
+                      style={{
+                        color: '#65FF3B',
+                        textShadow: '0 2px 5px rgba(0,0,0,0.96), 0 0 10px rgba(101,255,59,0.55)',
+                      }}
+                    >
+                      LOG
+                    </span>
+                    <span
+                      style={{
+                        color: '#FFFFFF',
+                        textShadow: '0 2px 5px rgba(0,0,0,0.96), 0 0 8px rgba(255,255,255,0.45)',
+                      }}
+                    >
+                      CHALO
+                    </span>
+                    <span
+                      style={{
+                        color: '#FFD000',
+                        textShadow: '0 2px 5px rgba(0,0,0,0.96), 0 0 10px rgba(255,208,0,0.58)',
+                      }}
+                    >
+                      HO
+                    </span>
+                  </>
+                )}
+                {styleOpt.id === 'cobalt_story' && (
+                  <>
+                    <span
+                      style={{
+                        color: '#FFFFFF',
+                        fontWeight: 700,
+                        fontSize: '0.78em',
+                        textShadow: '0 2px 5px rgba(0,0,0,0.96)',
+                      }}
+                    >
+                      real
+                    </span>
+                    <span
+                      style={{
+                        color: '#2F6BFF',
+                        fontWeight: 900,
+                        fontSize: '1.14em',
+                        textShadow: '0 2px 6px rgba(0,0,0,0.98), 0 0 14px rgba(59,130,246,0.9)',
+                      }}
+                    >
+                      STORY
+                    </span>
+                  </>
+                )}
+                {styleOpt.id === 'vibe_pink' && (
+                  <>
+                    <span style={{ color: '#FFFFFF' }}>VIBE</span>
+                    <span
+                      style={{
+                        color: '#FF389C',
+                        textShadow: '0 2px 6px rgba(0,0,0,0.96), 0 0 14px rgba(255,56,156,0.82)',
+                      }}
+                    >
+                      CHECK
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="flex w-full flex-col gap-0.5 border-t border-slate-100 bg-white px-2 py-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[11px] font-semibold text-slate-900 leading-tight truncate">
+                  {styleOpt.label}
+                </span>
+                {selected && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-orange-600 shrink-0" aria-hidden="true" />
+                )}
+              </div>
+              <span
+                className={`text-[10px] leading-tight truncate ${
+                  selected ? 'font-semibold text-orange-600' : 'text-slate-500'
+                }`}
+              >
+                {selected ? 'Active' : styleOpt.badgeLabel}
+              </span>
+            </div>
+          </button>
+        );
+      })}
+    </div>
+  ),
+);
+
+interface TimedCueRowProps {
+  cue: AutoCaptionCue;
+  index: number;
+  isActive: boolean;
+  isCopied: boolean;
+  lineVisual: MatchedCaptionContextVisual | null;
+  onSeekToCue: (cue: AutoCaptionCue) => void;
+  onFocusWhilePaused: (cue: AutoCaptionCue) => void;
+  onEditCueText: (index: number, nextText: string) => void;
+  onEditCueTiming: (index: number, field: 'start_time' | 'end_time', rawValue: string) => void;
+  onCopyLine: (index: number, text: string) => void;
+}
+
+const TimedCueRow = React.memo<TimedCueRowProps>(
+  ({
+    cue,
+    index,
+    isActive,
+    isCopied,
+    lineVisual,
+    onSeekToCue,
+    onFocusWhilePaused,
+    onEditCueText,
+    onEditCueTiming,
+    onCopyLine,
+  }) => {
+    const [startDraft, setStartDraft] = useState(cue.start_time);
+    const [endDraft, setEndDraft] = useState(cue.end_time);
+
+    useEffect(() => {
+      setStartDraft(cue.start_time);
+    }, [cue.start_time]);
+
+    useEffect(() => {
+      setEndDraft(cue.end_time);
+    }, [cue.end_time]);
+
+    const commitTiming = (field: 'start_time' | 'end_time', value: string) => {
+      const trimmed = value.trim();
+      if (!trimmed) {
+        if (field === 'start_time') setStartDraft(cue.start_time);
+        else setEndDraft(cue.end_time);
+        return;
+      }
+      onEditCueTiming(index, field, trimmed);
+    };
+
+    return (
+      <div
+        className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-5 py-3 transition-colors ${
+          isActive ? 'bg-orange-50/60' : 'hover:bg-neutral-50/80'
+        }`}
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 min-w-0 flex-1">
+          <div className="inline-flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => onSeekToCue(cue)}
+              title="Jump video preview to this timestamp"
+              aria-label={`Jump to line ${index + 1}`}
+              className={`inline-flex h-6 w-6 items-center justify-center rounded-md border text-xs transition-colors cursor-pointer ${
+                isActive
+                  ? 'border-orange-300 bg-orange-100 text-orange-700'
+                  : 'border-slate-200 bg-white text-slate-500 hover:border-orange-300 hover:text-orange-700'
+              }`}
+            >
+              <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+            </button>
+            <span className="font-mono text-xs tabular-nums text-slate-400 w-5 text-center">
+              {String(index + 1).padStart(2, '0')}
+            </span>
+            <input
+              type="text"
+              value={startDraft}
+              aria-label={`Start time for line ${index + 1}`}
+              onFocus={() => onFocusWhilePaused(cue)}
+              onChange={(e) => setStartDraft(e.target.value)}
+              onBlur={() => commitTiming('start_time', startDraft)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  commitTiming('start_time', startDraft);
+                  (e.target as HTMLInputElement).blur();
+                }
+              }}
+              className={`w-[70px] rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums focus:border-orange-500 focus:bg-white focus:outline-none ${
+                isActive
+                  ? 'border-orange-200 bg-white text-orange-700'
+                  : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:border-slate-300'
+              }`}
+            />
+            <span className="text-[11px] text-slate-400 select-none">→</span>
+            <input
+              type="text"
+              value={endDraft}
+              aria-label={`End time for line ${index + 1}`}
+              onFocus={() => onFocusWhilePaused(cue)}
+              onChange={(e) => setEndDraft(e.target.value)}
+              onBlur={() => commitTiming('end_time', endDraft)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  commitTiming('end_time', endDraft);
+                  (e.target as HTMLInputElement).blur();
+                }
+              }}
+              className={`w-[70px] rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums focus:border-orange-500 focus:bg-white focus:outline-none ${
+                isActive
+                  ? 'border-orange-200 bg-white text-orange-700'
+                  : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:border-slate-300'
+              }`}
+            />
+          </div>
+
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            {lineVisual && (
+              <span
+                title={lineVisual.label}
+                className="shrink-0 text-sm select-none"
+                aria-hidden="true"
+              >
+                {lineVisual.emoji}
+              </span>
+            )}
+            <input
+              type="text"
+              value={cue.text}
+              aria-label={`Edit caption line ${index + 1}`}
+              onFocus={() => onFocusWhilePaused(cue)}
+              onChange={(e) => onEditCueText(index, e.target.value)}
+              className="min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-2 py-1 text-[15px] font-medium text-slate-900 hover:border-slate-200 hover:bg-white focus:border-orange-500 focus:bg-white focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onCopyLine(index, cue.text)}
+          className="inline-flex items-center self-end sm:self-center gap-1.5 rounded-md bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-neutral-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          {isCopied ? (
+            <>
+              <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+              <span className="text-emerald-700">Copied</span>
+            </>
+          ) : (
+            <>
+              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Copy</span>
+            </>
+          )}
+        </button>
+      </div>
+    );
+  },
+);
+
 export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
   videoUrl,
   cues,
@@ -144,14 +550,33 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
   const showingGeneratedVideo = Boolean(generatedVideo && !isGeneratedDirty);
   const activePlayerUrl = showingGeneratedVideo ? generatedVideo!.url : videoUrl;
 
-  const updateSettings = (
-    updater: (prev: VideoCaptionSettings) => VideoCaptionSettings,
-  ) => {
-    setSettings(updater);
-    if (generatedVideo) {
-      setIsGeneratedDirty(true);
-    }
-  };
+  const updateSettings = useCallback(
+    (updater: (prev: VideoCaptionSettings) => VideoCaptionSettings) => {
+      setSettings(updater);
+      if (generatedVideo) {
+        setIsGeneratedDirty(true);
+      }
+    },
+    [generatedVideo],
+  );
+
+  const handleSelectCaptionStyle = useCallback(
+    (
+      styleId: VideoCaptionStyleId,
+      defaultTextColor: string,
+      defaultHighlightColor: string,
+      defaultBackgroundBox: boolean,
+    ) => {
+      updateSettings((prev) => ({
+        ...prev,
+        style: styleId,
+        textColor: defaultTextColor,
+        highlightColor: defaultHighlightColor,
+        showBackgroundBox: defaultBackgroundBox,
+      }));
+    },
+    [updateSettings],
+  );
 
   // Keep previewSize synced with actual rendered video container dimensions for exact 1-2 line font scaling
   useEffect(() => {
@@ -180,32 +605,47 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
     [cues, videoDuration],
   );
 
+  const precomputedWindows = useMemo(
+    () => precomputeCaptionWindows(normalizedCues),
+    [normalizedCues],
+  );
+
+  const lastCheckedTickRef = useRef<{ time: number; rate: number }>({ time: -1, rate: 1 });
+
   const computeSnapshot = useCallback(
     (rawTime: number, playing: boolean, playbackRate = 1) => {
       const safeTime = Math.max(0, Number.isFinite(rawTime) ? rawTime : 0);
       const safeRate =
         Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
       const leadOverride = playing ? undefined : 0;
-      const match = findActiveCaptionCue(
-        normalizedCues,
+      const found = findActiveCaptionCueFast(
+        precomputedWindows,
         safeTime,
         playing,
         safeRate,
         leadOverride,
       );
-      if (!match) {
+      if (!found) {
         return { time: safeTime, playbackRate: safeRate, match: null, wordState: null };
       }
-      const wordState = getWordByWordCueState(
-        match.cue,
+      const { window: win, match } = found;
+      const isPausedAtStart = !playing && safeTime < match.startSeconds;
+      const { revealedCount, activeWordIndex } = getWordProgressFast(
+        win,
         safeTime,
         settings.wordByWord,
-        !playing && safeTime < match.startSeconds,
-        match.effectiveEndSeconds,
-        match.startSeconds,
+        isPausedAtStart,
         safeRate,
         leadOverride,
       );
+      const wordState: WordByWordCueState = {
+        words: win.words,
+        visibleWords:
+          revealedCount === win.words.length
+            ? win.words
+            : win.words.slice(0, revealedCount),
+        activeWordIndex,
+      };
       return {
         time: safeTime,
         playbackRate: safeRate,
@@ -213,7 +653,7 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
         wordState,
       };
     },
-    [normalizedCues, settings.wordByWord],
+    [precomputedWindows, settings.wordByWord],
   );
 
   // Single source of truth: read currentTime, playbackRate, duration & playback state directly from the <video> element
@@ -239,69 +679,118 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
           ? videoEl.playbackRate
           : 1;
       const playing = !videoEl.paused && !videoEl.ended;
-      const nextSnap = computeSnapshot(rawTime, playing, rate);
+
+      // Skip redundant computations when video frame time hasn't meaningfully advanced
+      if (
+        !forceCommit &&
+        playing &&
+        !videoEl.seeking &&
+        Math.abs(rawTime - lastCheckedTickRef.current.time) < 0.012 &&
+        Math.abs(rate - lastCheckedTickRef.current.rate) < 0.01
+      ) {
+        return;
+      }
+      lastCheckedTickRef.current = { time: rawTime, rate };
+
+      const leadOverride = playing ? undefined : 0;
+      const found = findActiveCaptionCueFast(
+        precomputedWindows,
+        rawTime,
+        playing,
+        rate,
+        leadOverride,
+      );
+
+      if (!found) {
+        setSnapshot((prev) => {
+          if (
+            !forceCommit &&
+            playing &&
+            !videoEl.seeking &&
+            prev.match === null &&
+            Math.abs(prev.playbackRate - rate) < 0.01
+          ) {
+            return prev;
+          }
+          return { time: rawTime, playbackRate: rate, match: null, wordState: null };
+        });
+        return;
+      }
+
+      const { window: win, match } = found;
+      const isPausedAtStart = !playing && rawTime < match.startSeconds;
+      const { revealedCount, activeWordIndex } = getWordProgressFast(
+        win,
+        rawTime,
+        settings.wordByWord,
+        isPausedAtStart,
+        rate,
+        leadOverride,
+      );
 
       setSnapshot((prev) => {
         if (!forceCommit && !videoEl.seeking && playing) {
-          const sameRate = Math.abs(prev.playbackRate - nextSnap.playbackRate) < 0.01;
-          const sameCue = (prev.match?.index ?? -1) === (nextSnap.match?.index ?? -1);
-          const sameCount =
-            (prev.wordState?.visibleWords.length ?? 0) ===
-            (nextSnap.wordState?.visibleWords.length ?? 0);
-          const sameWord =
-            (prev.wordState?.activeWordIndex ?? -1) ===
-            (nextSnap.wordState?.activeWordIndex ?? -1);
+          const sameRate = Math.abs(prev.playbackRate - rate) < 0.01;
+          const sameCue = (prev.match?.index ?? -1) === match.index;
+          const sameCount = (prev.wordState?.visibleWords.length ?? 0) === revealedCount;
+          const sameWord = (prev.wordState?.activeWordIndex ?? -1) === activeWordIndex;
           if (sameRate && sameCue && sameCount && sameWord) {
             return prev;
           }
         }
-        return nextSnap;
+        return {
+          time: rawTime,
+          playbackRate: rate,
+          match,
+          wordState: {
+            words: win.words,
+            visibleWords:
+              revealedCount === win.words.length
+                ? win.words
+                : win.words.slice(0, revealedCount),
+            activeWordIndex,
+          },
+        };
       });
     },
-    [computeSnapshot, playbackSyncMode, showingGeneratedVideo],
+    [
+      computeSnapshot,
+      playbackSyncMode,
+      precomputedWindows,
+      settings.wordByWord,
+      showingGeneratedVideo,
+    ],
   );
 
-  // Hard-lock captions to video.currentTime on every rAF & decoded video frame callback
+  // Lightweight 50ms check while playing so Word Sync highlights exact spoken syllables smoothly (only commits state on word change)
   useEffect(() => {
-    if (!isPlaying) return;
-    const v = videoRef.current as
-      | (HTMLVideoElement & {
-          requestVideoFrameCallback?: (cb: () => void) => number;
-          cancelVideoFrameCallback?: (id: number) => void;
-        })
-      | null;
-    if (!v) return;
-
-    let rafId = 0;
-    let vfcId: number | null = null;
-    let cancelled = false;
-
-    const tickRaf = () => {
-      if (cancelled) return;
-      syncFromVideoElement(v, false);
-      rafId = requestAnimationFrame(tickRaf);
-    };
-    rafId = requestAnimationFrame(tickRaf);
-
-    const tickVfc = () => {
-      if (cancelled) return;
-      syncFromVideoElement(v, false);
-      if (typeof v.requestVideoFrameCallback === 'function') {
-        vfcId = v.requestVideoFrameCallback(tickVfc);
+    if (!isPlaying || showingGeneratedVideo) return;
+    const timerId = window.setInterval(() => {
+      if (document.hidden) return;
+      const v = videoRef.current;
+      if (v && !v.paused && !v.ended) {
+        syncFromVideoElement(v, false);
       }
-    };
-    if (typeof v.requestVideoFrameCallback === 'function') {
-      vfcId = v.requestVideoFrameCallback(tickVfc);
-    }
+    }, 50);
+    return () => window.clearInterval(timerId);
+  }, [isPlaying, showingGeneratedVideo, syncFromVideoElement]);
 
-    return () => {
-      cancelled = true;
-      cancelAnimationFrame(rafId);
-      if (vfcId !== null && typeof v.cancelVideoFrameCallback === 'function') {
-        v.cancelVideoFrameCallback(vfcId);
-      }
-    };
-  }, [isPlaying, syncFromVideoElement]);
+  // Refresh live caption overlay immediately whenever timed cues, style, or sync settings change
+  useEffect(() => {
+    if (showingGeneratedVideo) return;
+    syncFromVideoElement(videoRef.current, true);
+  }, [
+    showingGeneratedVideo,
+    precomputedWindows,
+    settings.wordByWord,
+    settings.style,
+    settings.textColor,
+    settings.highlightColor,
+    settings.showBackgroundBox,
+    settings.fontSize,
+    settings.position,
+    syncFromVideoElement,
+  ]);
 
   useEffect(() => {
     const v = videoRef.current;
@@ -350,40 +839,19 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
   const activeCueIndex = activeMatch?.index ?? 0;
   const wordState = snapshot.wordState;
 
-  const cueWordOffsets = useMemo(() => {
-    const offsets: number[] = [];
-    let running = 0;
-    for (const cue of normalizedCues) {
-      offsets.push(running);
-      running += cue.text.trim().split(/\s+/).filter(Boolean).length;
-    }
-    return offsets;
-  }, [normalizedCues]);
-
   const isMultiPop = settings.style === 'multi_pop';
-  const isPausedBeforeCueStart =
-    !isPlaying && activeMatch !== null && snapshot.time < activeMatch.startSeconds;
-  const activeMultiWordIdx =
-    wordState && wordState.words.length > 0
-      ? settings.wordByWord
-        ? isPausedBeforeCueStart
-          ? 0
-          : Math.max(0, Math.min(wordState.words.length - 1, wordState.activeWordIndex))
-        : 0
-      : 0;
-  const displayWords = useMemo(() => {
-    if (!wordState) return [];
-    if (!isMultiPop) return wordState.visibleWords;
-    if (wordState.words.length === 0) return [];
-    return settings.wordByWord
-      ? [wordState.words[activeMultiWordIdx]]
-      : wordState.words.slice(0, 2);
-  }, [wordState, isMultiPop, settings.wordByWord, activeMultiWordIdx]);
-
-  const multiPopStepIndex = settings.wordByWord
-    ? (cueWordOffsets[activeCueIndex] ?? 0) + activeMultiWordIdx
-    : activeCueIndex;
-  const multiPopSwatch = MULTI_POP_PALETTE[multiPopStepIndex % MULTI_POP_PALETTE.length];
+  const isCobaltStory = settings.style === 'cobalt_story';
+  const isDualAccentStyle =
+    settings.style === 'saffron_glow' ||
+    settings.style === 'neon_pop' ||
+    settings.style === 'desi_viral' ||
+    settings.style === 'high_contrast_box' ||
+    isCobaltStory ||
+    settings.style === 'vibe_pink';
+  const displayWords = useMemo(
+    () => (wordState ? wordState.visibleWords : []),
+    [wordState],
+  );
 
   const contextVisualsByIndex = useMemo(
     () => (settings.showContextVisuals ? selectContextVisualsForCues(normalizedCues) : []),
@@ -397,20 +865,19 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
 
   const visualSpec = getCaptionStyleVisualSpec(settings.style);
   const baseScaledFontSize = Math.max(
-    14,
+    13,
     Math.round(previewSize.height * (settings.fontSize / 480) * visualSpec.sizeMultiplier),
   );
   const scaledPreviewFontSize = (() => {
-    const textLen = isMultiPop
-      ? displayWords.join(' ').trim().length
-      : (activeMatch?.cue.text.trim().length ?? 0);
+    const textLen = activeMatch?.cue.text.trim().length ?? 0;
     if (textLen === 0) return baseScaledFontSize;
-    const widthFactor = settings.style === 'fire_orange' ? 0.5 : 0.65;
-    const charsPerLine = Math.max(7, (previewSize.width * 0.86) / (baseScaledFontSize * widthFactor));
-    const twoLineCharBudget = charsPerLine * 1.85;
+    const widthFactor = visualSpec.uppercase ? 0.76 : 0.68;
+    const usableWidth = previewSize.width * (settings.showBackgroundBox ? 0.78 : 0.88);
+    const charsPerLine = Math.max(6, usableWidth / (baseScaledFontSize * widthFactor));
+    const twoLineCharBudget = charsPerLine * 1.65;
     if (textLen <= twoLineCharBudget) return baseScaledFontSize;
     const fitRatio = Math.sqrt(twoLineCharBudget / textLen);
-    return Math.max(14, Math.floor(baseScaledFontSize * Math.min(1, fitRatio)));
+    return Math.max(11, Math.floor(baseScaledFontSize * Math.min(1, fitRatio)));
   })();
   const strokeWidthPx = Math.max(
     visualSpec.minStrokePx,
@@ -418,52 +885,109 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
   );
   const wordPalette = resolveCaptionWordColors(settings);
 
-  const handleSeekToCue = (cue: AutoCaptionCue) => {
-    const sec = parseTimestampToSeconds(cue.start_time);
-    const targetSec = Math.max(0, sec);
-    if (videoRef.current) {
-      videoRef.current.currentTime = targetSec;
-      const rate =
-        Number.isFinite(videoRef.current.playbackRate) && videoRef.current.playbackRate > 0
-          ? videoRef.current.playbackRate
-          : 1;
-      const playing = !videoRef.current.paused && !videoRef.current.ended;
-      setSnapshot(computeSnapshot(targetSec, playing, rate));
-    } else {
-      setSnapshot(computeSnapshot(targetSec, false, playbackSyncMode === 'auto' ? 1 : playbackSyncMode));
-    }
-  };
+  const handleSeekToCue = useCallback(
+    (cue: AutoCaptionCue) => {
+      const sec = parseTimestampToSeconds(cue.start_time);
+      const targetSec = Math.max(0, sec);
+      if (videoRef.current) {
+        videoRef.current.currentTime = targetSec;
+        const rate =
+          Number.isFinite(videoRef.current.playbackRate) && videoRef.current.playbackRate > 0
+            ? videoRef.current.playbackRate
+            : 1;
+        const playing = !videoRef.current.paused && !videoRef.current.ended;
+        setSnapshot(computeSnapshot(targetSec, playing, rate));
+      } else {
+        setSnapshot(
+          computeSnapshot(targetSec, false, playbackSyncMode === 'auto' ? 1 : playbackSyncMode),
+        );
+      }
+    },
+    [computeSnapshot, playbackSyncMode],
+  );
 
-  const handleEditCueText = (index: number, nextText: string) => {
-    const updated = normalizedCues.map((cue, idx) => {
-      if (idx !== index) return cue;
-      const startSec = parseTimestampToSeconds(cue.start_time);
-      const endSec = parseTimestampToSeconds(cue.end_time);
-      return {
-        ...cue,
-        text: nextText,
-        words: remapWordTimings(nextText, startSec, endSec),
-      };
-    });
-    if (generatedVideo) {
-      setIsGeneratedDirty(true);
-    }
-    onUpdateCues(updated);
-  };
+  const handleFocusCueWhilePaused = useCallback(
+    (cue: AutoCaptionCue) => {
+      const v = videoRef.current;
+      if (!v || v.paused || v.ended) {
+        handleSeekToCue(cue);
+      }
+    },
+    [handleSeekToCue],
+  );
+
+  const handleEditCueText = useCallback(
+    (index: number, nextText: string) => {
+      const updated = normalizedCues.map((cue, idx) => {
+        if (idx !== index) return cue;
+        const startSec = parseTimestampToSeconds(cue.start_time);
+        const endSec = parseTimestampToSeconds(cue.end_time);
+        return {
+          ...cue,
+          text: nextText,
+          words: remapWordTimings(nextText, startSec, endSec),
+        };
+      });
+      if (generatedVideo) {
+        setIsGeneratedDirty(true);
+      }
+      onUpdateCues(updated);
+    },
+    [generatedVideo, normalizedCues, onUpdateCues],
+  );
+
+  const handleEditCueTiming = useCallback(
+    (index: number, field: 'start_time' | 'end_time', rawValue: string) => {
+      const parsedSec = parseTimestampToSeconds(rawValue);
+      if (!Number.isFinite(parsedSec) || parsedSec < 0) return;
+
+      const updated = normalizedCues.map((cue, idx) => {
+        if (idx !== index) return cue;
+        let startSec = parseTimestampToSeconds(cue.start_time);
+        let endSec = parseTimestampToSeconds(cue.end_time);
+        const maxDur = videoDuration > 0.3 ? videoDuration : 3600;
+
+        if (field === 'start_time') {
+          startSec = Math.min(Math.max(0, maxDur - 0.16), Math.max(0, parsedSec));
+          if (endSec < startSec + 0.16) {
+            endSec = Math.min(maxDur, startSec + 0.16);
+          }
+        } else {
+          endSec = Math.min(maxDur, Math.max(startSec + 0.16, parsedSec));
+        }
+
+        return {
+          ...cue,
+          start_time: formatSecondsToCueTimestamp(startSec),
+          end_time: formatSecondsToCueTimestamp(endSec),
+          words: remapWordTimings(cue.text, startSec, endSec),
+        };
+      });
+      if (generatedVideo) {
+        setIsGeneratedDirty(true);
+      }
+      onUpdateCues(updated);
+    },
+    [generatedVideo, normalizedCues, onUpdateCues, videoDuration],
+  );
 
   const handleCopyAll = async () => {
     if (normalizedCues.length === 0) return;
     const allLines = normalizedCues.map((cue) => cue.text.trim()).filter(Boolean).join('\n');
-    await navigator.clipboard.writeText(allLines);
-    setCopiedAll(true);
-    setTimeout(() => setCopiedAll(false), 1600);
+    const copied = await copyTextSafely(allLines);
+    if (copied) {
+      setCopiedAll(true);
+      setTimeout(() => setCopiedAll(false), 1600);
+    }
   };
 
-  const handleCopyLine = async (index: number, text: string) => {
-    await navigator.clipboard.writeText(text);
-    setCopiedIndex(index);
-    setTimeout(() => setCopiedIndex((prev) => (prev === index ? null : prev)), 1500);
-  };
+  const handleCopyLine = useCallback(async (index: number, text: string) => {
+    const copied = await copyTextSafely(text);
+    if (copied) {
+      setCopiedIndex(index);
+      setTimeout(() => setCopiedIndex((prev) => (prev === index ? null : prev)), 1500);
+    }
+  }, []);
 
   const handleDownloadSrt = () => {
     if (normalizedCues.length === 0) return;
@@ -476,7 +1000,7 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
   const triggerBlobDownload = (url: string, filename: string) => {
@@ -497,6 +1021,11 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
       setExportDone(true);
       setTimeout(() => setExportDone(false), 2500);
       return;
+    }
+
+    if (videoRef.current && !videoRef.current.paused) {
+      videoRef.current.pause();
+      setIsPlaying(false);
     }
 
     setExportError(null);
@@ -548,36 +1077,63 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
 
   const isPortrait = videoDimensions.height >= videoDimensions.width;
 
-  const baseOverlayTextStyle: React.CSSProperties = {
-    fontSize: `${scaledPreviewFontSize}px`,
-    lineHeight: visualSpec.lineHeight,
-    fontWeight: visualSpec.fontWeight,
-    fontStyle: visualSpec.fontStyle,
-    textTransform: visualSpec.uppercase ? 'uppercase' : 'none',
-    letterSpacing: visualSpec.letterSpacing,
-    color: settings.textColor,
-    fontFamily: visualSpec.fontFamily,
-    paintOrder: 'stroke fill',
-    WebkitTextStroke: `${strokeWidthPx}px #000000`,
-    textShadow: visualSpec.neonBloom
-      ? `0 2px 4px rgba(0,0,0,0.94), 0 0 16px ${wordPalette.activeGlow}`
-      : '0 3px 4px rgba(0,0,0,0.96), 0 6px 14px rgba(0,0,0,0.68)',
-  };
+  const baseOverlayTextStyle = useMemo<React.CSSProperties>(
+    () => ({
+      fontSize: `${scaledPreviewFontSize}px`,
+      lineHeight: visualSpec.lineHeight,
+      fontWeight: visualSpec.fontWeight,
+      fontStyle: visualSpec.fontStyle,
+      textTransform: visualSpec.uppercase ? 'uppercase' : 'none',
+      letterSpacing: visualSpec.letterSpacing,
+      color: settings.textColor,
+      fontFamily: visualSpec.fontFamily,
+      paintOrder: 'stroke fill',
+      WebkitTextStroke: `${strokeWidthPx}px #000000`,
+      textShadow: visualSpec.neonBloom
+        ? `0 2px 4px rgba(0,0,0,0.94), 0 0 14px ${wordPalette.activeGlow}`
+        : '0 3px 5px rgba(0,0,0,0.94)',
+    }),
+    [
+      scaledPreviewFontSize,
+      settings.textColor,
+      strokeWidthPx,
+      visualSpec.fontFamily,
+      visualSpec.fontStyle,
+      visualSpec.fontWeight,
+      visualSpec.letterSpacing,
+      visualSpec.lineHeight,
+      visualSpec.neonBloom,
+      visualSpec.uppercase,
+      wordPalette.activeGlow,
+    ],
+  );
 
   // Explicit box style reset so toggling OFF guarantees zero residual box on any segment
-  const boxContainerStyle: React.CSSProperties = settings.showBackgroundBox
-    ? {
-        backgroundColor: settings.highlightColor,
-        padding: `${Math.max(4, Math.round(scaledPreviewFontSize * 0.16))}px ${Math.max(10, Math.round(scaledPreviewFontSize * 0.4))}px`,
-        borderRadius: `${Math.round(scaledPreviewFontSize * 0.24)}px`,
-        boxShadow: '0 4px 14px rgba(0,0,0,0.42)',
-      }
-    : {
-        backgroundColor: 'transparent',
-        padding: 0,
-        borderRadius: 0,
-        boxShadow: 'none',
-      };
+  const maxTwoLineHeightPx = Math.ceil(
+    scaledPreviewFontSize * visualSpec.lineHeight * 2 +
+      (settings.showBackgroundBox ? Math.max(8, Math.round(scaledPreviewFontSize * 0.36)) : 4),
+  );
+  const boxContainerStyle = useMemo<React.CSSProperties>(
+    () =>
+      settings.showBackgroundBox
+        ? {
+            backgroundColor: settings.highlightColor,
+            padding: `${Math.max(4, Math.round(scaledPreviewFontSize * 0.16))}px ${Math.max(10, Math.round(scaledPreviewFontSize * 0.4))}px`,
+            borderRadius: `${Math.round(scaledPreviewFontSize * 0.24)}px`,
+            boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
+            maxHeight: `${maxTwoLineHeightPx}px`,
+            overflow: 'hidden',
+          }
+        : {
+            backgroundColor: 'transparent',
+            padding: 0,
+            borderRadius: 0,
+            boxShadow: 'none',
+            maxHeight: `${maxTwoLineHeightPx}px`,
+            overflow: 'hidden',
+          },
+    [maxTwoLineHeightPx, scaledPreviewFontSize, settings.highlightColor, settings.showBackgroundBox],
+  );
 
   return (
     <section id="auto-captions" className="scroll-mt-20">
@@ -587,11 +1143,11 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
             Auto Captions Studio
           </h2>
           <p className="mt-1 text-sm text-slate-600">
-            Word-by-word verbatim captions synced directly to your spoken audio, with clean box-free Bold Green text, context visuals, and instant .SRT & video export.
+            Synced verbatim captions with instant style presets, bright custom colors, inline line editing, and .SRT or video export.
           </p>
         </div>
         <span className="text-xs font-mono tabular-nums text-slate-500">
-          {cues.length} timed lines · Word-by-Word Sync & .SRT
+          {cues.length} timed lines · Synced & .SRT Ready
         </span>
       </div>
 
@@ -717,6 +1273,7 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
                 {!showingGeneratedVideo && displayWords.length > 0 && (
                   <div
                     aria-live="polite"
+                    style={{ contain: 'layout style' }}
                     className={`pointer-events-none absolute inset-x-3 flex flex-col items-center gap-1 text-center max-w-full overflow-hidden ${
                       settings.position === 'top'
                         ? 'top-[6%]'
@@ -725,7 +1282,7 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
                           : 'bottom-[21%]'
                     }`}
                   >
-                    {/* Subtle context-matched emoji stacked cleanly above active chunk with smooth pop-in */}
+                    {/* Subtle context-matched emoji stacked cleanly above active chunk without heavy GPU filter layers */}
                     {contextVisual && !contextVisual.textAlreadyHasEmoji && (
                       <div
                         key={`context-emoji-${activeCueIndex}-${contextVisual.category}`}
@@ -735,7 +1292,7 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
                         style={{
                           fontSize: `${Math.max(20, Math.round(scaledPreviewFontSize * 1.18))}px`,
                           lineHeight: 1,
-                          filter: 'drop-shadow(0 3px 8px rgba(0,0,0,0.85))',
+                          textShadow: '0 2px 6px rgba(0,0,0,0.85)',
                         }}
                       >
                         {contextVisual.emoji}
@@ -743,93 +1300,65 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
                     )}
 
                     <div
-                      className={`inline-flex max-w-[94%] flex-wrap items-baseline justify-center gap-y-[0.06em] break-words ${
-                        settings.style === 'punch_highlight' || settings.style === 'cobalt_white'
-                          ? 'gap-x-[0.38em]'
-                          : 'gap-x-[0.32em]'
-                      }`}
+                      className="inline-flex max-w-[94%] flex-wrap items-baseline justify-center gap-x-[0.34em] gap-y-[0.06em] break-words"
                       style={boxContainerStyle}
                     >
-                      {isMultiPop
-                        ? displayWords.map((word, wIdx) => (
+                      {(() => {
+                        const fallbackFocusIdx = getDefaultFocusWordIndex(displayWords);
+                        const useDualStyling = settings.wordByWord || isDualAccentStyle || isMultiPop;
+                        return displayWords.map((word, wIdx) => {
+                          const isLatestWord = settings.wordByWord
+                            ? wordState !== null && wIdx === wordState.activeWordIndex
+                            : (isDualAccentStyle || isMultiPop) && wIdx === fallbackFocusIdx;
+                          const multiSwatch = isMultiPop
+                            ? MULTI_POP_PALETTE[(activeCueIndex + wIdx) % MULTI_POP_PALETTE.length]
+                            : null;
+                          const wordColor = multiSwatch
+                            ? multiSwatch.color
+                            : useDualStyling
+                              ? isLatestWord
+                                ? wordPalette.activeColor
+                                : wordPalette.restingColor
+                              : settings.textColor;
+                          const wordScale = useDualStyling
+                            ? isLatestWord
+                              ? visualSpec.activeScale
+                              : visualSpec.restingScale
+                            : undefined;
+                          const renderedWord =
+                            isCobaltStory && isLatestWord ? word.toUpperCase() : word;
+                          const resolvedWeight = isCobaltStory
+                            ? isLatestWord
+                              ? 900
+                              : 700
+                            : baseOverlayTextStyle.fontWeight;
+                          const glowColor = multiSwatch ? multiSwatch.glow : wordPalette.activeGlow;
+                          const activeShadow =
+                            isLatestWord || visualSpec.neonBloom || isMultiPop
+                              ? `0 2px 5px rgba(0,0,0,0.96), 0 0 ${visualSpec.neonBloom ? 14 : 10}px ${glowColor}`
+                              : baseOverlayTextStyle.textShadow;
+                          return (
                             <span
-                              key={`multipop-${activeCueIndex}-${multiPopStepIndex}-${wIdx}-${word}`}
-                              className="rc-multipop-step inline-block origin-center"
+                              key={`${activeCueIndex}-${wIdx}-${word}`}
+                              className="inline-block origin-center"
                               style={{
                                 ...baseOverlayTextStyle,
-                                color: multiPopSwatch.color,
-                                opacity: 1,
-                                textShadow: `0 3px 4px rgba(0,0,0,0.96), 0 6px 14px rgba(0,0,0,0.72), 0 0 18px ${multiPopSwatch.glow}`,
+                                fontWeight: resolvedWeight,
+                                color: wordColor,
+                                opacity:
+                                  !isMultiPop && useDualStyling && !isLatestWord
+                                    ? wordPalette.restingOpacity
+                                    : 1,
+                                transform:
+                                  wordScale !== undefined ? `scale(${wordScale})` : undefined,
+                                textShadow: activeShadow,
                               }}
                             >
-                              {word}
+                              {renderedWord}
                             </span>
-                          ))
-                        : (() => {
-                            const isComboFocus =
-                              settings.style === 'punch_highlight' ||
-                              settings.style === 'cobalt_white';
-                            const isPodcastOrFire =
-                              settings.style === 'podcast_gold' ||
-                              settings.style === 'fire_orange';
-                            const fallbackFocusIdx = getDefaultFocusWordIndex(displayWords);
-                            return displayWords.map((word, wIdx) => {
-                              const isLatestWord = settings.wordByWord
-                                ? wordState !== null && wIdx === wordState.activeWordIndex
-                                : (isComboFocus || isPodcastOrFire) &&
-                                  wIdx === fallbackFocusIdx;
-                              const useDualStyling =
-                                settings.wordByWord || isComboFocus || isPodcastOrFire;
-                              const wordColor = useDualStyling
-                                ? isLatestWord
-                                  ? wordPalette.activeColor
-                                  : wordPalette.restingColor
-                                : settings.textColor;
-                              const wordScale = useDualStyling
-                                ? isLatestWord
-                                  ? visualSpec.activeScale
-                                  : visualSpec.restingScale
-                                : undefined;
-                              const renderedWord =
-                                isComboFocus && isLatestWord ? word.toUpperCase() : word;
-                              const resolvedWeight = isComboFocus
-                                ? isLatestWord
-                                  ? 900
-                                  : 700
-                                : baseOverlayTextStyle.fontWeight;
-                              return (
-                                <span
-                                  key={`${activeCueIndex}-${wIdx}-${word}`}
-                                  className="inline-block origin-center"
-                                  style={{
-                                    ...baseOverlayTextStyle,
-                                    fontWeight: resolvedWeight,
-                                    color: wordColor,
-                                    opacity:
-                                      useDualStyling && !isLatestWord
-                                        ? wordPalette.restingOpacity
-                                        : 1,
-                                    transform:
-                                      wordScale !== undefined ? `scale(${wordScale})` : undefined,
-                                    textShadow:
-                                      isLatestWord || visualSpec.neonBloom
-                                        ? isComboFocus && isLatestWord
-                                          ? `0 3px 5px rgba(0,0,0,0.98), 0 8px 20px rgba(0,0,0,0.92), 0 0 28px ${wordPalette.activeGlow}`
-                                          : settings.style === 'slant_cyan'
-                                            ? isLatestWord
-                                              ? `0 3px 5px rgba(0,0,0,0.98), 0 7px 18px rgba(0,0,0,0.88), 0 0 20px ${wordPalette.activeGlow}, 0 0 36px rgba(0,245,255,0.48)`
-                                              : `0 3px 5px rgba(0,0,0,0.96), 0 6px 14px rgba(0,0,0,0.8), 0 0 14px rgba(0,245,255,0.5)`
-                                            : `0 3px 5px rgba(0,0,0,0.98), 0 7px 16px rgba(0,0,0,0.82), 0 0 ${visualSpec.neonBloom ? 22 : 16}px ${wordPalette.activeGlow}`
-                                        : baseOverlayTextStyle.textShadow,
-                                    transition:
-                                      'transform 40ms cubic-bezier(0.22, 1, 0.36, 1)',
-                                  }}
-                                >
-                                  {renderedWord}
-                                </span>
-                              );
-                            });
-                          })()}
+                          );
+                        });
+                      })()}
                     </div>
                   </div>
                 )}
@@ -844,7 +1373,7 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
 
           {/* Live Customization Panel Directly Below the Video */}
           <div className="space-y-4 border-t border-slate-100 pt-4">
-            {/* 1. Visual Caption Style Cards (8 distinct color + shape styles, max 8) */}
+            {/* 1. Visual Caption Style Cards */}
             <div>
               <div className="mb-2.5 flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 shrink-0">
@@ -855,239 +1384,10 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
                   {VIDEO_CAPTION_STYLES.find((s) => s.id === settings.style)?.description}
                 </span>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {VIDEO_CAPTION_STYLES.slice(0, 8).map((styleOpt) => {
-                  const selected = settings.style === styleOpt.id;
-                  const cardSpec = getCaptionStyleVisualSpec(styleOpt.id);
-                  const cardFontSize = Math.round(14 * cardSpec.sizeMultiplier);
-                  const cardStroke = Math.max(1.5, Number((cardFontSize * cardSpec.strokeRatio).toFixed(1)));
-                  return (
-                    <button
-                      key={styleOpt.id}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() =>
-                        updateSettings((prev) => ({
-                          ...prev,
-                          style: styleOpt.id,
-                          textColor: styleOpt.defaultTextColor,
-                          highlightColor: styleOpt.defaultHighlightColor,
-                        }))
-                      }
-                      className={`group relative flex flex-col overflow-hidden rounded-xl border text-left transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 ${
-                        selected
-                          ? 'border-slate-900 ring-2 ring-slate-900 shadow-sm'
-                          : 'border-slate-200 bg-white hover:border-slate-300 hover:shadow-xs'
-                      }`}
-                    >
-                      {/* Mini visual preview stage showing unique shape, font & color */}
-                      <div className="relative flex h-12 w-full items-center justify-center overflow-hidden bg-gradient-to-br from-[#070B14] via-slate-950 to-[#0B1120] px-1.5">
-                        {selected && (
-                          <span
-                            className="absolute right-1.5 top-1.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-orange-600 text-white shadow-xs"
-                            aria-hidden="true"
-                          >
-                            <Check className="h-2.5 w-2.5 stroke-[3]" />
-                          </span>
-                        )}
-                        <div
-                          className="flex items-baseline justify-center gap-1 select-none whitespace-nowrap"
-                          style={{
-                            fontFamily: cardSpec.fontFamily,
-                            fontWeight: cardSpec.fontWeight,
-                            fontStyle: cardSpec.fontStyle,
-                            textTransform: cardSpec.uppercase ? 'uppercase' : 'none',
-                            fontSize: `${cardFontSize}px`,
-                            lineHeight: 1.05,
-                            letterSpacing: cardSpec.letterSpacing,
-                            paintOrder: 'stroke fill',
-                            WebkitTextStroke: `${cardStroke}px #000000`,
-                            textShadow: cardSpec.neonBloom
-                              ? `0 2px 6px rgba(0,0,0,0.96), 0 0 12px ${styleOpt.defaultTextColor}`
-                              : '0 2px 6px rgba(0,0,0,0.96)',
-                          }}
-                        >
-                          {styleOpt.id === 'bold_green' && (
-                            <span
-                              style={{
-                                color: '#65FF3B',
-                                textShadow:
-                                  '0 2px 6px rgba(0,0,0,0.96), 0 0 12px rgba(101,255,59,0.5)',
-                              }}
-                            >
-                              WALA HU
-                            </span>
-                          )}
-                          {styleOpt.id === 'multi_pop' && (
-                            <>
-                              <span
-                                style={{
-                                  color: '#65FF3B',
-                                  textShadow:
-                                    '0 2px 5px rgba(0,0,0,0.96), 0 0 10px rgba(101,255,59,0.55)',
-                                }}
-                              >
-                                LOG
-                              </span>
-                              <span
-                                style={{
-                                  color: '#FFFFFF',
-                                  textShadow:
-                                    '0 2px 5px rgba(0,0,0,0.96), 0 0 10px rgba(255,255,255,0.45)',
-                                }}
-                              >
-                                CHALO
-                              </span>
-                              <span
-                                style={{
-                                  color: '#FFD000',
-                                  textShadow:
-                                    '0 2px 5px rgba(0,0,0,0.96), 0 0 10px rgba(255,208,0,0.58)',
-                                }}
-                              >
-                                HO
-                              </span>
-                            </>
-                          )}
-                          {styleOpt.id === 'cobalt_white' && (
-                            <>
-                              <span
-                                style={{
-                                  color: '#FFFFFF',
-                                  fontWeight: 700,
-                                  fontSize: '0.74em',
-                                  textShadow: '0 2px 5px rgba(0,0,0,0.96)',
-                                }}
-                              >
-                                real
-                              </span>
-                              <span
-                                style={{
-                                  color: '#2F6BFF',
-                                  fontWeight: 900,
-                                  fontSize: '1.16em',
-                                  textShadow:
-                                    '0 3px 6px rgba(0,0,0,0.98), 0 0 16px rgba(59,130,246,0.92), 0 0 26px rgba(47,107,255,0.55)',
-                                }}
-                              >
-                                STORY
-                              </span>
-                            </>
-                          )}
-                          {styleOpt.id === 'fire_orange' && (
-                            <>
-                              <span style={{ color: '#FFFFFF' }}>FULL</span>
-                              <span
-                                style={{
-                                  color: '#FF6B1A',
-                                  textShadow:
-                                    '0 2px 6px rgba(0,0,0,0.98), 0 0 14px rgba(255,107,26,0.8)',
-                                }}
-                              >
-                                JOSH
-                              </span>
-                            </>
-                          )}
-                          {styleOpt.id === 'slant_cyan' && (
-                            <>
-                              <span
-                                style={{
-                                  color: '#FFFFFF',
-                                  textShadow:
-                                    '0 2px 5px rgba(0,0,0,0.96), 0 0 10px rgba(0,245,255,0.52)',
-                                }}
-                              >
-                                FAST
-                              </span>
-                              <span
-                                style={{
-                                  color: '#00F5FF',
-                                  textShadow:
-                                    '0 2px 6px rgba(0,0,0,0.98), 0 0 16px rgba(0,245,255,0.9), 0 0 26px rgba(0,245,255,0.5)',
-                                }}
-                              >
-                                TRACK
-                              </span>
-                            </>
-                          )}
-                          {styleOpt.id === 'podcast_gold' && (
-                            <>
-                              <span style={{ color: '#FFFFFF' }}>Suno</span>
-                              <span
-                                style={{
-                                  color: '#16F4B8',
-                                  textShadow:
-                                    '0 2px 6px rgba(0,0,0,0.98), 0 0 14px rgba(22,244,184,0.78)',
-                                }}
-                              >
-                                Yaar
-                              </span>
-                            </>
-                          )}
-                          {styleOpt.id === 'punch_highlight' && (
-                            <>
-                              <span
-                                style={{
-                                  color: '#FFFFFF',
-                                  fontWeight: 700,
-                                  fontSize: '0.74em',
-                                  textShadow: '0 2px 5px rgba(0,0,0,0.96)',
-                                }}
-                              >
-                                kya
-                              </span>
-                              <span
-                                style={{
-                                  color: '#9E54FF',
-                                  fontWeight: 900,
-                                  fontSize: '1.22em',
-                                  textShadow:
-                                    '0 3px 6px rgba(0,0,0,0.98), 0 0 18px rgba(158,84,255,0.92)',
-                                }}
-                              >
-                                SCENE
-                              </span>
-                            </>
-                          )}
-                          {styleOpt.id === 'neon_pink' && (
-                            <>
-                              <span style={{ color: '#FFFFFF' }}>VIBE</span>
-                              <span
-                                style={{
-                                  color: '#FF389C',
-                                  textShadow:
-                                    '0 2px 6px rgba(0,0,0,0.96), 0 0 14px rgba(255,56,156,0.8)',
-                                }}
-                              >
-                                CHECK
-                              </span>
-                            </>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Stacked Name + Shape Badge so zero text ever clips */}
-                      <div className="flex w-full flex-col gap-0.5 border-t border-slate-100 bg-white px-2 py-1.5">
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="text-[11px] font-semibold text-slate-900 leading-tight">
-                            {styleOpt.label}
-                          </span>
-                          {selected && (
-                            <span className="h-1.5 w-1.5 rounded-full bg-orange-600 shrink-0" aria-hidden="true" />
-                          )}
-                        </div>
-                        <span
-                          className={`text-[10px] leading-tight ${
-                            selected ? 'font-semibold text-orange-600' : 'text-slate-500'
-                          }`}
-                        >
-                          {selected ? 'Active' : styleOpt.badgeLabel}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+              <CaptionStyleSelectorGrid
+                selectedStyle={settings.style}
+                onSelectStyle={handleSelectCaptionStyle}
+              />
             </div>
 
             {/* Video Enhance compact premium pill control */}
@@ -1558,85 +1858,25 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
             </div>
           ) : (
             <div className="divide-y divide-slate-100">
-              {normalizedCues.map((cue, idx) => {
-                const isCopied = copiedIndex === idx;
-                const isActive = idx === activeCueIndex && activeMatch !== null;
-                const lineVisual = settings.showContextVisuals
-                  ? (contextVisualsByIndex[idx] ?? null)
-                  : null;
-                return (
-                  <div
-                    key={`${cue.start_time}-${idx}`}
-                    className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-5 py-3 transition-colors ${
-                      isActive ? 'bg-orange-50/60' : 'hover:bg-neutral-50/80'
-                    }`}
-                  >
-                    <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3.5 min-w-0 flex-1">
-                      <button
-                        type="button"
-                        onClick={() => handleSeekToCue(cue)}
-                        title="Jump video preview to this timestamp"
-                        className="inline-flex items-center gap-2.5 shrink-0 text-left cursor-pointer group"
-                      >
-                        <span className="font-mono text-xs tabular-nums text-slate-400">
-                          {String(idx + 1).padStart(2, '0')}
-                        </span>
-                        <span
-                          className={`font-mono text-xs font-semibold tabular-nums transition-colors ${
-                            isActive
-                              ? 'text-orange-700 underline underline-offset-2'
-                              : 'text-slate-600 group-hover:text-orange-700'
-                          }`}
-                        >
-                          {cue.start_time} → {cue.end_time}
-                        </span>
-                      </button>
-
-                      <div className="flex items-center gap-2 min-w-0 flex-1">
-                        {lineVisual && (
-                          <span
-                            title={lineVisual.label}
-                            className="shrink-0 text-sm select-none"
-                            aria-hidden="true"
-                          >
-                            {lineVisual.emoji}
-                          </span>
-                        )}
-                        <input
-                          type="text"
-                          value={cue.text}
-                          aria-label={`Edit caption line ${idx + 1}`}
-                          onFocus={() => {
-                            if (!isPlaying) {
-                              handleSeekToCue(cue);
-                            }
-                          }}
-                          onChange={(e) => handleEditCueText(idx, e.target.value)}
-                          className="min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-2 py-1 text-[15px] font-medium text-slate-900 hover:border-slate-200 hover:bg-white focus:border-orange-500 focus:bg-white focus:outline-none"
-                        />
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => handleCopyLine(idx, cue.text)}
-                      className="inline-flex items-center self-end sm:self-center gap-1.5 rounded-md bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-neutral-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      {isCopied ? (
-                        <>
-                          <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                          <span className="text-emerald-700">Copied</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Copy</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                );
-              })}
+              {normalizedCues.map((cue, idx) => (
+                <TimedCueRow
+                  key={idx}
+                  cue={cue}
+                  index={idx}
+                  isActive={idx === activeCueIndex && activeMatch !== null}
+                  isCopied={copiedIndex === idx}
+                  lineVisual={
+                    settings.showContextVisuals
+                      ? (contextVisualsByIndex[idx] ?? null)
+                      : null
+                  }
+                  onSeekToCue={handleSeekToCue}
+                  onFocusWhilePaused={handleFocusCueWhilePaused}
+                  onEditCueText={handleEditCueText}
+                  onEditCueTiming={handleEditCueTiming}
+                  onCopyLine={handleCopyLine}
+                />
+              ))}
             </div>
           )}
         </div>

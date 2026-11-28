@@ -1,14 +1,14 @@
 import { AutoCaptionCue, WordTiming } from '../types/creator';
 
 export type VideoCaptionStyleId =
-  | 'bold_green'
+  | 'saffron_glow'
+  | 'bold_punchy'
+  | 'neon_pop'
+  | 'desi_viral'
+  | 'high_contrast_box'
   | 'multi_pop'
-  | 'cobalt_white'
-  | 'fire_orange'
-  | 'slant_cyan'
-  | 'podcast_gold'
-  | 'punch_highlight'
-  | 'neon_pink';
+  | 'cobalt_story'
+  | 'vibe_pink';
 
 export type VideoCaptionPosition = 'top' | 'middle' | 'bottom';
 
@@ -33,72 +33,81 @@ export interface VideoCaptionStyleOption {
   description: string;
   defaultTextColor: string;
   defaultHighlightColor: string;
+  defaultBackgroundBox: boolean;
 }
 
 export const VIDEO_CAPTION_STYLES: VideoCaptionStyleOption[] = [
   {
-    id: 'bold_green',
-    label: 'Bold Green',
-    badgeLabel: 'Wide Block',
-    description: 'Big chunky neon green display text + crisp black stroke',
+    id: 'saffron_glow',
+    label: 'Saffron Glow',
+    badgeLabel: 'Warm Gold',
+    description: 'Radiant saffron gold display with crisp white words and dark contrast',
+    defaultTextColor: '#FFB800',
+    defaultHighlightColor: '#0F172A',
+    defaultBackgroundBox: false,
+  },
+  {
+    id: 'bold_punchy',
+    label: 'Bold Punchy',
+    badgeLabel: 'Heavy Block',
+    description: 'Big bold neon green display text with crisp black outline',
     defaultTextColor: '#65FF3B',
     defaultHighlightColor: '#0F172A',
+    defaultBackgroundBox: false,
+  },
+  {
+    id: 'neon_pop',
+    label: 'Neon Pop',
+    badgeLabel: 'Electric Glow',
+    description: 'Vibrant electric cyan pop with crisp outline and neon glow',
+    defaultTextColor: '#00F5FF',
+    defaultHighlightColor: '#0F172A',
+    defaultBackgroundBox: false,
+  },
+  {
+    id: 'desi_viral',
+    label: 'Desi Viral',
+    badgeLabel: 'Slanted Hook',
+    description: 'Energetic italic Hinglish style with fiery orange-gold highlight',
+    defaultTextColor: '#FF7A1A',
+    defaultHighlightColor: '#0F172A',
+    defaultBackgroundBox: false,
+  },
+  {
+    id: 'high_contrast_box',
+    label: 'High-Contrast Box',
+    badgeLabel: 'Solid Backing',
+    description: 'Sharp bold caption inside a solid high-contrast backing box',
+    defaultTextColor: '#FFFFFF',
+    defaultHighlightColor: '#0F172A',
+    defaultBackgroundBox: true,
   },
   {
     id: 'multi_pop',
-    label: 'Multi Pop',
-    badgeLabel: '1-by-1 Pop',
-    description: 'One spoken word at a time in ultra-bright cycling colors',
+    label: 'Multi-Color Pop',
+    badgeLabel: 'Bright Cycle',
+    description: 'Dynamic vibrant green, white, gold, cyan & orange pops per word',
     defaultTextColor: '#65FF3B',
     defaultHighlightColor: '#0F172A',
+    defaultBackgroundBox: false,
   },
   {
-    id: 'cobalt_white',
-    label: 'Cobalt Blue',
-    badgeLabel: 'Small + Blue',
-    description: 'Small crisp white words + bright royal dark-blue highlight',
+    id: 'cobalt_story',
+    label: 'Cobalt Story',
+    badgeLabel: 'Mixed Impact',
+    description: 'Clean white setup with punchy uppercase cobalt-blue spotlight',
     defaultTextColor: '#2F6BFF',
     defaultHighlightColor: '#0F172A',
+    defaultBackgroundBox: false,
   },
   {
-    id: 'fire_orange',
-    label: 'Blaze Orange',
-    badgeLabel: 'Tall Flame',
-    description: 'Tall condensed crisp white & fiery electric orange display',
-    defaultTextColor: '#FF6B1A',
-    defaultHighlightColor: '#0F172A',
-  },
-  {
-    id: 'slant_cyan',
-    label: 'Turbo Cyan',
-    badgeLabel: 'Italic Pop',
-    description: 'Forward-slanted italic display in luminous aqua-cyan glow',
-    defaultTextColor: '#00F5FF',
-    defaultHighlightColor: '#0F172A',
-  },
-  {
-    id: 'podcast_gold',
-    label: 'Podcast Pop',
-    badgeLabel: 'Classy Italic',
-    description: 'Bold classy editorial italic white + electric mint accent',
-    defaultTextColor: '#16F4B8',
-    defaultHighlightColor: '#0F172A',
-  },
-  {
-    id: 'punch_highlight',
-    label: 'Purple Punch',
-    badgeLabel: 'Heavy Combo',
-    description: 'Crisp smaller white words + heavy electric purple highlight',
-    defaultTextColor: '#9E54FF',
-    defaultHighlightColor: '#0F172A',
-  },
-  {
-    id: 'neon_pink',
-    label: 'Neon Glow',
-    badgeLabel: 'Wide Bloom',
-    description: 'Wide-spaced electric pink neon bloom with crisp border',
+    id: 'vibe_pink',
+    label: 'Vibe Pink',
+    badgeLabel: 'Hot Neon',
+    description: 'Expressive slanted hot-pink glow paired with crisp white words',
     defaultTextColor: '#FF389C',
     defaultHighlightColor: '#0F172A',
+    defaultBackgroundBox: false,
   },
 ];
 
@@ -122,39 +131,39 @@ export function getCaptionStyleVisualSpec(
   style: VideoCaptionStyleId,
 ): CaptionStyleVisualSpec {
   switch (style) {
-    case 'cobalt_white':
+    case 'saffron_glow':
       return {
         fontFamily: '"Montserrat", "Noto Sans Devanagari", system-ui, sans-serif',
         fontWeight: 900,
         fontStyle: 'normal',
-        uppercase: false,
-        letterSpacing: '-0.015em',
-        lineHeight: 1.18,
-        sizeMultiplier: 0.92,
+        uppercase: true,
+        letterSpacing: '0.01em',
+        lineHeight: 1.12,
+        sizeMultiplier: 0.98,
         strokeRatio: 0.19,
         minStrokePx: 4,
-        shadowBlurRatio: 0.56,
+        shadowBlurRatio: 0.5,
         neonBloom: true,
-        restingScale: 0.76,
-        activeScale: 1.18,
+        restingScale: 0.96,
+        activeScale: 1.1,
       };
-    case 'fire_orange':
+    case 'neon_pop':
       return {
-        fontFamily: '"Anton", "Noto Sans Devanagari", Impact, sans-serif',
-        fontWeight: 400,
+        fontFamily: '"Montserrat", "Noto Sans Devanagari", system-ui, sans-serif',
+        fontWeight: 900,
         fontStyle: 'normal',
         uppercase: true,
-        letterSpacing: '0.03em',
-        lineHeight: 1.08,
-        sizeMultiplier: 1.02,
+        letterSpacing: '0.02em',
+        lineHeight: 1.14,
+        sizeMultiplier: 0.98,
         strokeRatio: 0.18,
         minStrokePx: 4,
-        shadowBlurRatio: 0.46,
+        shadowBlurRatio: 0.52,
         neonBloom: true,
-        restingScale: 0.98,
-        activeScale: 1.08,
+        restingScale: 0.96,
+        activeScale: 1.1,
       };
-    case 'slant_cyan':
+    case 'desi_viral':
       return {
         fontFamily: '"Montserrat", "Noto Sans Devanagari", system-ui, sans-serif',
         fontWeight: 900,
@@ -165,58 +174,26 @@ export function getCaptionStyleVisualSpec(
         sizeMultiplier: 0.98,
         strokeRatio: 0.19,
         minStrokePx: 4,
-        shadowBlurRatio: 0.56,
-        neonBloom: true,
-        restingScale: 0.98,
-        activeScale: 1.09,
-      };
-    case 'podcast_gold':
-      return {
-        fontFamily: '"Playfair Display", "Noto Sans Devanagari", Georgia, serif',
-        fontWeight: 800,
-        fontStyle: 'italic',
-        uppercase: false,
-        letterSpacing: '0em',
-        lineHeight: 1.15,
-        sizeMultiplier: 0.96,
-        strokeRatio: 0.14,
-        minStrokePx: 3,
         shadowBlurRatio: 0.46,
         neonBloom: true,
-        restingScale: 0.98,
-        activeScale: 1.09,
+        restingScale: 0.96,
+        activeScale: 1.1,
       };
-    case 'punch_highlight':
-      return {
-        fontFamily: '"Montserrat", "Noto Sans Devanagari", system-ui, sans-serif',
-        fontWeight: 900,
-        fontStyle: 'normal',
-        uppercase: false,
-        letterSpacing: '-0.015em',
-        lineHeight: 1.18,
-        sizeMultiplier: 0.94,
-        strokeRatio: 0.2,
-        minStrokePx: 4,
-        shadowBlurRatio: 0.62,
-        neonBloom: true,
-        restingScale: 0.76,
-        activeScale: 1.24,
-      };
-    case 'neon_pink':
+    case 'high_contrast_box':
       return {
         fontFamily: '"Montserrat", "Noto Sans Devanagari", system-ui, sans-serif',
         fontWeight: 800,
         fontStyle: 'normal',
-        uppercase: true,
-        letterSpacing: '0.06em',
-        lineHeight: 1.15,
-        sizeMultiplier: 0.9,
-        strokeRatio: 0.12,
-        minStrokePx: 3,
-        shadowBlurRatio: 0.58,
-        neonBloom: true,
+        uppercase: false,
+        letterSpacing: '-0.01em',
+        lineHeight: 1.2,
+        sizeMultiplier: 0.92,
+        strokeRatio: 0.1,
+        minStrokePx: 2,
+        shadowBlurRatio: 0.25,
+        neonBloom: false,
         restingScale: 0.98,
-        activeScale: 1.08,
+        activeScale: 1.06,
       };
     case 'multi_pop':
       return {
@@ -224,17 +201,49 @@ export function getCaptionStyleVisualSpec(
         fontWeight: 900,
         fontStyle: 'normal',
         uppercase: true,
-        letterSpacing: '-0.015em',
+        letterSpacing: '-0.01em',
         lineHeight: 1.12,
         sizeMultiplier: 1.0,
-        strokeRatio: 0.22,
-        minStrokePx: 5,
-        shadowBlurRatio: 0.42,
+        strokeRatio: 0.2,
+        minStrokePx: 4,
+        shadowBlurRatio: 0.44,
         neonBloom: true,
-        restingScale: 1.0,
-        activeScale: 1.05,
+        restingScale: 0.96,
+        activeScale: 1.09,
       };
-    case 'bold_green':
+    case 'cobalt_story':
+      return {
+        fontFamily: '"Montserrat", "Noto Sans Devanagari", system-ui, sans-serif',
+        fontWeight: 800,
+        fontStyle: 'normal',
+        uppercase: false,
+        letterSpacing: '-0.01em',
+        lineHeight: 1.14,
+        sizeMultiplier: 0.98,
+        strokeRatio: 0.18,
+        minStrokePx: 4,
+        shadowBlurRatio: 0.48,
+        neonBloom: true,
+        restingScale: 0.92,
+        activeScale: 1.12,
+      };
+    case 'vibe_pink':
+      return {
+        fontFamily: '"Montserrat", "Noto Sans Devanagari", system-ui, sans-serif',
+        fontWeight: 900,
+        fontStyle: 'italic',
+        uppercase: true,
+        letterSpacing: '0.015em',
+        lineHeight: 1.13,
+        sizeMultiplier: 0.97,
+        strokeRatio: 0.18,
+        minStrokePx: 4,
+        shadowBlurRatio: 0.5,
+        neonBloom: true,
+        restingScale: 0.96,
+        activeScale: 1.1,
+      };
+    case 'bold_punchy':
     default:
       return {
         fontFamily: '"Montserrat", "Noto Sans Devanagari", system-ui, sans-serif',
@@ -244,11 +253,11 @@ export function getCaptionStyleVisualSpec(
         letterSpacing: '-0.015em',
         lineHeight: 1.12,
         sizeMultiplier: 1.0,
-        strokeRatio: 0.22,
-        minStrokePx: 5,
+        strokeRatio: 0.21,
+        minStrokePx: 4,
         shadowBlurRatio: 0.4,
         neonBloom: false,
-        restingScale: 1.0,
+        restingScale: 0.98,
         activeScale: 1.08,
       };
   }
@@ -279,92 +288,89 @@ export function resolveCaptionWordColors(
 ): ResolvedCaptionWordColors {
   const tint = settings.textColor.toLowerCase();
 
-  if (settings.style === 'bold_green') {
-    const isDefaultGreen = tint === '#65ff3b';
+  if (settings.style === 'neon_pop') {
     return {
       activeColor: settings.textColor,
+      restingColor: '#FFFFFF',
+      restingOpacity: 0.96,
+      activeGlow:
+        tint === '#00f5ff'
+          ? 'rgba(0, 245, 255, 0.85)'
+          : tint === '#ff389c'
+            ? 'rgba(255, 56, 156, 0.85)'
+            : 'rgba(0, 245, 255, 0.65)',
+    };
+  }
+
+  if (settings.style === 'desi_viral') {
+    return {
+      activeColor: settings.textColor,
+      restingColor: '#FFFFFF',
+      restingOpacity: 0.96,
+      activeGlow:
+        tint === '#ff7a1a' || tint === '#fb923c'
+          ? 'rgba(255, 122, 26, 0.8)'
+          : 'rgba(255, 208, 0, 0.68)',
+    };
+  }
+
+  if (settings.style === 'high_contrast_box') {
+    return {
+      activeColor: settings.textColor === '#FFFFFF' ? '#FFD000' : settings.textColor,
       restingColor: settings.textColor,
-      restingOpacity: 1,
-      activeGlow: isDefaultGreen
-        ? 'rgba(101, 255, 59, 0.44)'
-        : 'rgba(255, 255, 255, 0.34)',
+      restingOpacity: 0.96,
+      activeGlow: 'rgba(255, 208, 0, 0.48)',
     };
   }
 
-  if (settings.style === 'cobalt_white') {
+  if (settings.style === 'cobalt_story') {
     return {
       activeColor: settings.textColor,
       restingColor: '#FFFFFF',
-      restingOpacity: 1,
+      restingOpacity: 0.96,
       activeGlow:
-        tint === '#2f6bff' || tint === '#2563eb'
-          ? 'rgba(59, 130, 246, 0.9)'
-          : 'rgba(255, 255, 255, 0.58)',
+        tint === '#2f6bff' ? 'rgba(59, 130, 246, 0.88)' : 'rgba(59, 130, 246, 0.65)',
     };
   }
 
-  if (settings.style === 'fire_orange') {
+  if (settings.style === 'vibe_pink') {
     return {
       activeColor: settings.textColor,
       restingColor: '#FFFFFF',
-      restingOpacity: 1,
+      restingOpacity: 0.96,
       activeGlow:
-        tint === '#ff6b1a' || tint === '#fb923c'
-          ? 'rgba(255, 107, 26, 0.8)'
-          : 'rgba(255, 255, 255, 0.45)',
+        tint === '#ff389c' ? 'rgba(255, 56, 156, 0.86)' : 'rgba(255, 56, 156, 0.65)',
     };
   }
 
-  if (
-    settings.style === 'slant_cyan' &&
-    (tint === '#00f5ff' || tint === '#00f0ff' || tint === '#22d3ee')
-  ) {
-    return {
-      activeColor: '#00F5FF',
-      restingColor: '#FFFFFF',
-      restingOpacity: 1,
-      activeGlow: 'rgba(0, 245, 255, 0.86)',
-    };
-  }
-
-  if (settings.style === 'podcast_gold') {
+  if (settings.style === 'multi_pop') {
     return {
       activeColor: settings.textColor,
       restingColor: '#FFFFFF',
-      restingOpacity: 1,
-      activeGlow:
-        tint === '#16f4b8' || tint === '#ffd000' || tint === '#ffe633'
-          ? 'rgba(22, 244, 184, 0.78)'
-          : 'rgba(255, 255, 255, 0.46)',
+      restingOpacity: 0.95,
+      activeGlow: 'rgba(101, 255, 59, 0.6)',
     };
   }
 
-  if (settings.style === 'punch_highlight') {
+  if (settings.style === 'saffron_glow') {
     return {
       activeColor: settings.textColor,
       restingColor: '#FFFFFF',
-      restingOpacity: 1,
+      restingOpacity: 0.96,
       activeGlow:
-        tint === '#9e54ff' || tint === '#8b5cf6'
-          ? 'rgba(158, 84, 255, 0.9)'
-          : 'rgba(255, 255, 255, 0.68)',
+        tint === '#ffb800' || tint === '#ffd000'
+          ? 'rgba(255, 184, 0, 0.86)'
+          : 'rgba(255, 184, 0, 0.65)',
     };
   }
 
-  if (settings.style === 'neon_pink' && (tint === '#ff389c' || tint === '#ff4fa3')) {
-    return {
-      activeColor: '#FF389C',
-      restingColor: '#FFFFFF',
-      restingOpacity: 1,
-      activeGlow: 'rgba(255, 56, 156, 0.78)',
-    };
-  }
-
+  // bold_punchy
   return {
     activeColor: settings.textColor,
-    restingColor: '#FFFFFF',
-    restingOpacity: 1,
-    activeGlow: 'rgba(255, 255, 255, 0.38)',
+    restingColor: settings.textColor,
+    restingOpacity: 0.95,
+    activeGlow:
+      tint === '#65ff3b' ? 'rgba(101, 255, 59, 0.5)' : 'rgba(255, 255, 255, 0.42)',
   };
 }
 
@@ -411,7 +417,7 @@ export const BRIGHT_COLOR_SWATCHES: BrightColorSwatch[] = [
   {
     id: 'saffron-orange',
     label: 'Desi Orange',
-    textColor: '#FB923C',
+    textColor: '#FF7A1A',
     highlightColor: '#0F172A',
   },
   {
@@ -441,7 +447,7 @@ export const BRIGHT_COLOR_SWATCHES: BrightColorSwatch[] = [
 ];
 
 export const DEFAULT_VIDEO_CAPTION_SETTINGS: VideoCaptionSettings = {
-  style: 'bold_green',
+  style: 'bold_punchy',
   textColor: '#65FF3B',
   highlightColor: '#0F172A',
   showBackgroundBox: false,
@@ -834,12 +840,12 @@ export function getWordByWordCueState(
 
   const estimatedSpokenSpan = Math.max(
     0.16,
-    totalWeight * 0.055,
-    words.length * 0.24,
+    totalWeight * 0.062,
+    words.length * 0.26,
   );
   const activeSpan = Math.min(
-    duration * 0.88,
-    Math.max(0.16, duration * 0.58, estimatedSpokenSpan),
+    duration * 0.94,
+    Math.max(0.16, duration * 0.84, estimatedSpokenSpan),
   );
   const elapsed = Math.max(0, effectiveTimeSeconds - startSec);
   const normalizedPos = Math.min(1, elapsed / activeSpan);
@@ -862,4 +868,213 @@ export function getWordByWordCueState(
     visibleWords: words.slice(0, clampedCount),
     activeWordIndex: clampedCount - 1,
   };
+}
+
+export interface PrecomputedCaptionWindow {
+  cue: AutoCaptionCue;
+  index: number;
+  start: number;
+  effectiveEnd: number;
+  words: string[];
+  mappedWordStarts: number[] | null;
+  wordOnsets: number[];
+  activeSpan: number;
+}
+
+export function precomputeCaptionWindows(
+  cues: AutoCaptionCue[],
+): PrecomputedCaptionWindow[] {
+  if (!cues || cues.length === 0) return [];
+
+  const windows: PrecomputedCaptionWindow[] = [];
+  let prevStart = 0;
+
+  for (let i = 0; i < cues.length; i++) {
+    const cue = cues[i];
+    const rawStart = Math.max(prevStart, parseTimestampToSeconds(cue.start_time));
+    const rawEnd = Math.max(rawStart + 0.04, parseTimestampToSeconds(cue.end_time));
+    prevStart = rawStart;
+
+    const nextStart =
+      i < cues.length - 1
+        ? Math.max(rawStart + 0.04, parseTimestampToSeconds(cues[i + 1].start_time))
+        : rawEnd;
+
+    const effectiveEnd = Math.max(
+      rawStart + 0.04,
+      i < cues.length - 1 ? Math.min(rawEnd, nextStart) : rawEnd,
+    );
+    const duration = Math.max(0.08, effectiveEnd - rawStart);
+
+    const words = cue.text.trim().split(/\s+/).filter(Boolean);
+
+    let mappedWordStarts: number[] | null = null;
+    if (
+      words.length > 1 &&
+      cue.words &&
+      cue.words.length === words.length &&
+      cue.words.every((w, idx) => w.word === words[idx])
+    ) {
+      const origStart = cue.words[0].start;
+      const origEnd = Math.max(origStart + 0.16, cue.words[cue.words.length - 1].end);
+      const origSpan = origEnd - origStart;
+      const needsRemap =
+        Math.abs(origStart - rawStart) > 0.02 || Math.abs(origEnd - effectiveEnd) > 0.04;
+      mappedWordStarts = cue.words.map((w) =>
+        needsRemap ? rawStart + ((w.start - origStart) / origSpan) * duration : w.start,
+      );
+    }
+
+    const weights = words.map((w) => {
+      const cleanLen = w.replace(/[^\p{L}\p{N}]/gu, '').length;
+      return Math.max(2, cleanLen + 1.5);
+    });
+    const totalWeight = weights.reduce((sum, wt) => sum + wt, 0) || 1;
+    const estimatedSpokenSpan = Math.max(
+      0.16,
+      totalWeight * 0.062,
+      words.length * 0.26,
+    );
+    const activeSpan = Math.min(
+      duration * 0.94,
+      Math.max(0.16, duration * 0.84, estimatedSpokenSpan),
+    );
+
+    const wordOnsets: number[] = [];
+    let cumulative = 0;
+    for (let j = 0; j < weights.length - 1; j++) {
+      cumulative += weights[j];
+      wordOnsets.push(cumulative / totalWeight);
+    }
+
+    windows.push({
+      cue,
+      index: i,
+      start: rawStart,
+      effectiveEnd,
+      words,
+      mappedWordStarts,
+      wordOnsets,
+      activeSpan,
+    });
+  }
+
+  return windows;
+}
+
+export function findActiveCaptionCueFast(
+  windows: PrecomputedCaptionWindow[],
+  currentTimeSeconds: number,
+  isPlaying = true,
+  playbackRate = 1,
+  leadSecondsOverride?: number,
+): { window: PrecomputedCaptionWindow; match: ActiveCaptionMatch } | null {
+  if (windows.length === 0) return null;
+
+  const rawT = Math.max(0, Number.isFinite(currentTimeSeconds) ? currentTimeSeconds : 0);
+  const lead =
+    typeof leadSecondsOverride === 'number' && Number.isFinite(leadSecondsOverride)
+      ? Math.max(0, leadSecondsOverride)
+      : isPlaying
+        ? getAdaptiveCaptionLeadSeconds(playbackRate)
+        : 0;
+  const t = rawT + lead;
+
+  for (let i = windows.length - 1; i >= 0; i--) {
+    const w = windows[i];
+    const inWindow =
+      i === windows.length - 1
+        ? t >= w.start && rawT <= w.effectiveEnd
+        : t >= w.start && t < w.effectiveEnd;
+    if (inWindow) {
+      return {
+        window: w,
+        match: {
+          cue: w.cue,
+          index: w.index,
+          startSeconds: w.start,
+          effectiveEndSeconds: w.effectiveEnd,
+        },
+      };
+    }
+  }
+
+  for (let i = 0; i < windows.length - 1; i++) {
+    const cur = windows[i];
+    const next = windows[i + 1];
+    if (t >= cur.effectiveEnd && t < next.start && next.start - cur.effectiveEnd <= 0.08) {
+      return {
+        window: next,
+        match: {
+          cue: next.cue,
+          index: next.index,
+          startSeconds: next.start,
+          effectiveEndSeconds: next.effectiveEnd,
+        },
+      };
+    }
+  }
+
+  if (!isPlaying && rawT < 0.05) {
+    const first = windows[0];
+    return {
+      window: first,
+      match: {
+        cue: first.cue,
+        index: 0,
+        startSeconds: first.start,
+        effectiveEndSeconds: first.effectiveEnd,
+      },
+    };
+  }
+
+  return null;
+}
+
+export function getWordProgressFast(
+  window: PrecomputedCaptionWindow,
+  currentTimeSeconds: number,
+  wordByWordEnabled: boolean,
+  isPausedAtStart: boolean,
+  playbackRate = 1,
+  leadSecondsOverride?: number,
+): { revealedCount: number; activeWordIndex: number } {
+  const count = window.words.length;
+  if (count === 0) return { revealedCount: 0, activeWordIndex: -1 };
+  if (!wordByWordEnabled || count === 1 || isPausedAtStart) {
+    return { revealedCount: count, activeWordIndex: count - 1 };
+  }
+
+  const lead =
+    typeof leadSecondsOverride === 'number' && Number.isFinite(leadSecondsOverride)
+      ? Math.max(0, leadSecondsOverride)
+      : getAdaptiveCaptionLeadSeconds(playbackRate);
+  const effectiveTimeSeconds =
+    Math.max(0, Number.isFinite(currentTimeSeconds) ? currentTimeSeconds : 0) + lead;
+
+  if (window.mappedWordStarts) {
+    let revealedCount = 1;
+    for (let i = 1; i < window.mappedWordStarts.length; i++) {
+      if (effectiveTimeSeconds >= window.mappedWordStarts[i]) {
+        revealedCount = i + 1;
+      } else {
+        break;
+      }
+    }
+    const clamped = Math.min(count, Math.max(1, revealedCount));
+    return { revealedCount: clamped, activeWordIndex: clamped - 1 };
+  }
+
+  const elapsed = Math.max(0, effectiveTimeSeconds - window.start);
+  const normalizedPos = Math.min(1, elapsed / window.activeSpan);
+  let revealedCount = 1;
+  for (let i = 0; i < window.wordOnsets.length; i++) {
+    if (normalizedPos >= window.wordOnsets[i]) {
+      revealedCount = i + 2;
+    } else {
+      break;
+    }
+  }
+  const clamped = Math.min(count, Math.max(1, revealedCount));
+  return { revealedCount: clamped, activeWordIndex: clamped - 1 };
 }

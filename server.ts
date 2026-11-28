@@ -10,7 +10,15 @@ const MAX_FRAME_BASE64_CHARS = 2 * 1024 * 1024; // ~1.5 MB decoded image max per
 const MAX_AUDIO_BASE64_CHARS = 4.5 * 1024 * 1024; // ~3.3 MB mono WAV max
 const ALLOWED_AUDIO_MIMES = new Set(['audio/wav', 'audio/mp3', 'audio/mpeg', 'audio/webm', 'audio/ogg']);
 
-const MODEL_FALLBACK_CHAIN: Array<{
+const AUDIO_MODEL_FALLBACK_CHAIN: Array<{
+  model: string;
+  thinkingLevel?: ThinkingLevel;
+}> = [
+  { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW },
+  { model: 'gemini-3.1-flash-lite' },
+];
+
+const VISUAL_MODEL_FALLBACK_CHAIN: Array<{
   model: string;
   thinkingLevel?: ThinkingLevel;
 }> = [
@@ -38,10 +46,10 @@ Provide the following:
 1. "best_photo_moments": Exactly 4 cover photo moments corresponding to the 4 provided frame timestamps (use the exact timestamps provided). For each frame, give a crisp visual reason explaining why it works as a cover photo/thumbnail and what is happening in that frame.
 2. "thumbnail_text_hooks": Exactly 5 short, punchy 2-4 word texts in Hindi or Hinglish to overlay on the cover photo (e.g., "End Miss Mat Karna 😱", "Asli Sach 🔥").
 3. "auto_captions": REQUIRED non-empty array of sequential timed subtitle lines ("start_time", "end_time", "text") spanning the ENTIRE video from start to finish.
-   - CRITICAL STRICT VERBATIM & AUDIO-LOCKED TIMING RULE: If spoken audio is provided and contains intelligible speech, transcribe EVERY SINGLE SPOKEN WORD strictly verbatim in exact spoken order (Hindi, Hinglish, or English). NEVER censor, bleep, or mask any word with asterisks (never "ga*d", "f***", etc.). NEVER skip, summarize, or cut off words mid-sentence.
-   - Split speech into short 1 to 3 word chunks (strictly MAX 3 words per chunk, e.g. "WALA HU", "GAON JA RAHA", so big bold captions fit cleanly on 1 to 2 short lines, never 3+ lines) and anchor EVERY "start_time" to the EXACT instant the first syllable/consonant begins (e.g., "00:00.00" if speech starts right away, with zero leading delay/lag) and "end_time" to when that phrase finishes in "MM:SS.ss" format matching the real audio clock so timestamps never stretch or drift past the total video duration. Return cues strictly in chronological increasing order with zero overlap (next start_time >= previous end_time). Leave silent gaps empty when nobody is speaking.
-   - HINGLISH SPELLING RULE: Always use natural everyday Indian Hinglish spellings used on WhatsApp/Instagram (e.g., write "gaon" NOT "gaanv"/"gaav", "nahi" NOT "nahin", "bhai" NOT "bhaai", "kya" NOT "kyaa", "hoon" NOT "huun", "accha" NOT "achhaa"). Never use awkward phonetic vowel spellings.
-   - If the video is silent or music-only with no intelligible speech, generate 6 to 8 short (1-3 word) engaging Hinglish/Hindi/English subtitle lines timed smoothly across the video duration.
+   - CRITICAL STRICT VERBATIM & AUDIO-LOCKED TIMING RULE: If spoken audio is provided and contains intelligible speech, transcribe EVERY SINGLE SPOKEN WORD strictly verbatim in exact spoken order (Hindi, Hinglish in Roman script, or English) with clean punctuation (commas, question marks, exclamation marks where natural) and zero misheard/garbled words. NEVER censor, bleep, or mask any word with asterisks. NEVER skip, paraphrase, or cut off words mid-sentence.
+   - Split speech into crisp, punchy 2 to 4 word segments (strictly MAX 4 words and under 25 characters per caption line, e.g. "Aaj hum gaon ja", "rahe hain bhai!", "Yeh mat batana!") so every caption fits cleanly on 1 or 2 short lines and never wraps to 3 lines. Anchor EVERY "start_time" to the EXACT millisecond the first syllable begins (e.g. "00:00.00" if speech starts right away, with zero leading delay) and "end_time" to the exact moment that phrase finishes in "MM:SS.ss" format matching the real audio clock so timestamps never drift early or late. Return cues strictly in chronological increasing order with zero overlap (next start_time >= previous end_time). Leave silent pauses empty.
+   - HINGLISH SPELLING RULE: Always use natural everyday Indian Hinglish spellings used on WhatsApp/Instagram (e.g. "gaon" NOT "gaanv"/"gaav", "nahi" NOT "nahin", "bhai" NOT "bhaai", "kya" NOT "kyaa", "hoon" NOT "huun", "accha" NOT "achhaa", "bahut" NOT "bohot", "pehle" NOT "pahle", "phir" NOT "fir"). Use Devanagari script only if the full sentence is pure formal Hindi shayari/quote, or match the speaker's natural Hinglish/English phrasing.
+   - If the video is silent or music-only with no intelligible speech, generate 4 to 6 short engaging Hinglish/Hindi/English subtitle lines (2-4 words, <=25 characters each) timed smoothly across the video duration.
 4. "captions": Exactly 12 viral captions split cleanly into 3 language styles:
    - "hindi": 4 expressive captions in Devanagari Hindi (shayari, relatable, or bold desi lines matching the video mood).
    - "hinglish": 4 witty, trendy Hinglish captions (engaging, youth-focused).
@@ -81,7 +89,7 @@ const CREATOR_RESPONSE_SCHEMA = {
     },
     auto_captions: {
       type: Type.ARRAY,
-      description: 'REQUIRED non-empty array of timed subtitle cues. Strictly verbatim 1-3 word phrases (1-2 short lines max) synced to spoken audio in MM:SS.ss format when speech exists, otherwise 6-8 vibe-matched 1-3 word lines.',
+      description: 'REQUIRED non-empty array of timed subtitle cues. Strictly verbatim 2-4 word segments (max 4 words, <=25 chars) with clean punctuation synced to spoken audio in MM:SS.ss format when speech exists, otherwise 4-6 short vibe-matched Hinglish/Hindi/English lines.',
       items: {
         type: Type.OBJECT,
         properties: {
@@ -91,11 +99,11 @@ const CREATOR_RESPONSE_SCHEMA = {
           },
           end_time: {
             type: Type.STRING,
-            description: 'Cue end timestamp in MM:SS.ss format tightly synced to spoken audio offset without trailing drift (e.g. "00:01.20").',
+            description: 'Cue end timestamp in MM:SS.ss format tightly synced to spoken audio offset without trailing drift (e.g. "00:01.85").',
           },
           text: {
             type: Type.STRING,
-            description: 'Exact verbatim spoken 1-3 word phrase (fits 1-2 short lines) using natural everyday Hinglish spellings (e.g. "gaon" not "gaanv", "nahi" not "nahin").',
+            description: 'Exact verbatim spoken 2-4 word phrase (max 4 words, <=25 characters) with natural punctuation and clean Indian Hinglish/Hindi/English spelling.',
           },
         },
         required: ['start_time', 'end_time', 'text'],
@@ -209,17 +217,65 @@ function parseCooldownMs(err: unknown): number {
   return 45 * 1000;
 }
 
+async function transcribeAudioWithDedicatedModel(
+  ai: GoogleGenAI,
+  audio: { mimeType: string; base64: string },
+): Promise<string | null> {
+  if ((modelCooldownUntil.get('gemini-3.5-transcribe') ?? 0) > Date.now()) {
+    return null;
+  }
+
+  try {
+    const response = await Promise.race([
+      ai.models.generateContent({
+        model: 'gemini-3.5-transcribe',
+        contents: {
+          parts: [
+            {
+              inlineData: {
+                mimeType: audio.mimeType,
+                data: audio.base64,
+              },
+            },
+            {
+              text: 'Transcribe all spoken words verbatim in Hindi, Hinglish (natural Indian WhatsApp spelling like gaon, nahi, bhai, kya, hoon, accha), or English with clean punctuation. If there is no intelligible speech, output [NO_SPEECH].',
+            },
+          ],
+        },
+      }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('ASR_TIMEOUT')), 12_000),
+      ),
+    ]);
+
+    const transcript = (response.text ?? '').trim();
+    if (!transcript || transcript.includes('[NO_SPEECH]')) {
+      return null;
+    }
+    return transcript;
+  } catch (err) {
+    if (isQuotaExceeded429(err)) {
+      modelCooldownUntil.set('gemini-3.5-transcribe', Date.now() + parseCooldownMs(err));
+    }
+    return null;
+  }
+}
+
 async function generateWithFallbackChain(
   ai: GoogleGenAI,
   parts: Array<{ inlineData: { mimeType: string; data: string } } | { text: string }>,
   onStatus: (message: string) => void,
+  preferAudioAccuracy = false,
 ) {
   let lastError: unknown;
   const now = Date.now();
-  const activeModels = MODEL_FALLBACK_CHAIN.filter(
+  const baseChain = preferAudioAccuracy
+    ? AUDIO_MODEL_FALLBACK_CHAIN
+    : VISUAL_MODEL_FALLBACK_CHAIN;
+  const activeModels = baseChain.filter(
     (entry) => (modelCooldownUntil.get(entry.model) ?? 0) <= now,
   );
-  const candidates = activeModels.length > 0 ? activeModels : MODEL_FALLBACK_CHAIN;
+  const candidates = activeModels.length > 0 ? activeModels : baseChain;
 
   for (let modelIndex = 0; modelIndex < candidates.length; modelIndex++) {
     const target = candidates[modelIndex];
@@ -451,9 +507,14 @@ async function startServer() {
         { inlineData: { mimeType: string; data: string } } | { text: string }
       > = [...parts];
 
+      let verifiedTranscript: string | null = null;
       if (validatedAudio) {
+        writeEvent({ type: 'status', message: 'Transcribing speech...' });
+        verifiedTranscript = await transcribeAudioWithDedicatedModel(ai, validatedAudio);
         parts.push({
-          text: 'Spoken audio track extracted from the video (transcribe spoken words strictly verbatim with exact MM:SS.ss timing in auto_captions):',
+          text: verifiedTranscript
+            ? `Spoken audio track extracted from the video. Reference speech transcript from ASR (verify every word directly against the audio waveform, fix any Hindi/Hinglish spelling/punctuation naturally, split into crisp 2-4 word / <=25 char segments, and align exact MM:SS.ss start_time/end_time): "${verifiedTranscript}"`
+            : 'Spoken audio track extracted from the video (transcribe every spoken word strictly verbatim in short 2-4 word / <=25 char segments with exact MM:SS.ss timing in auto_captions):',
         });
         parts.push({
           inlineData: {
@@ -472,8 +533,8 @@ async function startServer() {
           '- 4 best_photo_moments (matching the provided timestamps and explaining the visual appeal of each frame),',
           '- 5 punchy thumbnail_text_hooks in Hindi/Hinglish (2-4 words each),',
           withAudio
-            ? '- REQUIRED non-empty "auto_captions": transcribe EVERY spoken word strictly verbatim in exact order using natural Indian Hinglish spellings (e.g. "gaon" not "gaanv", "nahi" not "nahin") with ZERO censoring/asterisks and ZERO dropped words, split into short 1-3 word chunks (never 4+ words) with exact audio-anchored MM:SS.ss start_time and end_time,'
-            : '- REQUIRED non-empty "auto_captions": 6 to 8 short timed lines (1-3 words each, start_time, end_time, text) matched to the video moments, hooks, and content vibe in natural Hinglish/Hindi/English,',
+            ? '- REQUIRED non-empty "auto_captions": transcribe EVERY spoken word strictly verbatim in exact spoken order with clean punctuation and natural Indian Hinglish/Hindi/English spellings (e.g. "gaon" not "gaanv", "nahi" not "nahin"), split into crisp 2-4 word segments (max 4 words and <=25 chars per cue) with exact audio-anchored MM:SS.ss start_time and end_time,'
+            : '- REQUIRED non-empty "auto_captions": 4 to 6 short timed lines (2-4 words, <=25 chars each, with start_time, end_time, text) matched to the video moments, hooks, and content vibe in natural Hinglish/Hindi/English,',
           '- 12 viral captions (4 in "hindi", 4 in "hinglish", 4 in "english"),',
           '- 15 trending_hashtags for Indian Instagram Reels & YouTube Shorts,',
           '- 1 concise viral_tip covering music mood & IST posting time.',
@@ -484,9 +545,14 @@ async function startServer() {
 
       let response;
       try {
-        response = await generateWithFallbackChain(ai, parts, (msg) => {
-          writeEvent({ type: 'status', message: msg });
-        });
+        response = await generateWithFallbackChain(
+          ai,
+          parts,
+          (msg) => {
+            writeEvent({ type: 'status', message: msg });
+          },
+          Boolean(validatedAudio),
+        );
       } catch (primaryErr) {
         const errMsg = getErrorText(primaryErr).toLowerCase();
         const isAuthError =
@@ -495,9 +561,14 @@ async function startServer() {
         if (validatedAudio && !isAuthError && !isQuotaExceeded429(primaryErr)) {
           console.info('[api/analyze] Retrying with keyframes-only after audio pass failure.');
           writeEvent({ type: 'status', message: 'Retrying with frames...' });
-          response = await generateWithFallbackChain(ai, frameOnlyParts, (msg) => {
-            writeEvent({ type: 'status', message: msg });
-          });
+          response = await generateWithFallbackChain(
+            ai,
+            frameOnlyParts,
+            (msg) => {
+              writeEvent({ type: 'status', message: msg });
+            },
+            false,
+          );
         } else {
           throw primaryErr;
         }

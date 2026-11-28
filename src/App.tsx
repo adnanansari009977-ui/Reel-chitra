@@ -45,11 +45,9 @@ import { normalizeCuesToDuration } from './utils/videoCaptionConfig';
 
 import {
   activateProSubscription,
-  DEFAULT_TRIAL_COUNT,
   formatSubscriptionDate,
   readStoredTrialCount,
   readSubscriptionState,
-  resetToFreeTrial,
   saveTrialCount,
   SubscriptionState,
 } from './utils/subscription';
@@ -66,6 +64,10 @@ import {
 } from './config/payment';
 
 const MAX_LOCAL_VIDEO_BYTES = 200 * 1024 * 1024; // Processed locally in browser; only 4 small JPEGs are uploaded
+const CONFIGURED_GITHUB_REPO_URL = (
+  (import.meta.env.VITE_GITHUB_REPO_URL as string | undefined) || ''
+).trim();
+const REPOSITORY_URL = CONFIGURED_GITHUB_REPO_URL || 'https://github.com';
 
 const VIBE_OPTIONS: Array<{
   id: CreatorNiche;
@@ -456,16 +458,6 @@ export default function App() {
     });
   };
 
-  const handleResetTrial = useCallback(() => {
-    const resetSub = resetToFreeTrial();
-    setSubscription(resetSub);
-    setTrialRemaining(DEFAULT_TRIAL_COUNT);
-    setCaptionStyle('clean');
-    setCaptionColorTheme('saffron');
-    setPaywallOpen(false);
-    setError(null);
-  }, []);
-
   const triggerFilePicker = () => {
     const latestSub = syncSubscription();
     if (isAccessLocked(latestSub, trialRemaining)) {
@@ -477,12 +469,11 @@ export default function App() {
 
   return (
     <div id="top" className="relative min-h-screen flex flex-col bg-[#0B0F1E] text-slate-100 overflow-x-hidden">
-      {/* Subtle Ambient Studio Glows */}
-      <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden">
-        <div className="absolute -top-36 -left-32 h-[420px] w-[420px] rounded-full bg-orange-500/15 blur-[120px]" />
-        <div className="absolute -top-24 right-0 h-[440px] w-[440px] rounded-full bg-purple-600/18 blur-[130px]" />
-        <div className="absolute bottom-0 left-1/3 h-[340px] w-[380px] rounded-full bg-amber-500/10 blur-[130px]" />
-      </div>
+      {/* Lightweight Ambient Studio Glows (radial gradients avoid heavy mobile blur layer spikes) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 overflow-hidden bg-[radial-gradient(circle_at_10%_5%,rgba(249,115,22,0.14),transparent_38%),radial-gradient(circle_at_90%_8%,rgba(147,51,234,0.16),transparent_40%),radial-gradient(circle_at_45%_95%,rgba(245,158,11,0.09),transparent_36%)]"
+      />
 
       <Header
         trialRemaining={trialRemaining}
@@ -1053,16 +1044,35 @@ export default function App() {
       <footer className="relative z-20 mt-16 border-t border-white/10 bg-[#090D1A] pb-20 sm:pb-8">
         <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-4 px-6 py-5 text-xs text-slate-400">
           <span>ReelChitra · Video-to-Photo & Caption Studio for Indian Creators</span>
-          <button
-            type="button"
-            onClick={() => {
-              syncSubscription();
-              setPaywallOpen(true);
-            }}
-            className="inline-flex items-center gap-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-3.5 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-500/20 hover:border-amber-400/50 transition-colors cursor-pointer"
-          >
-            <span>₹49/month Creator Plan</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <section
+              aria-label="Repository"
+              className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2"
+            >
+              <span className="font-semibold text-slate-300">Repository</span>
+              <span aria-hidden="true" className="text-slate-600">·</span>
+              <a
+                href={REPOSITORY_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 font-medium text-cyan-300 hover:text-cyan-200 hover:underline underline-offset-2 transition-colors"
+              >
+                <Code2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{CONFIGURED_GITHUB_REPO_URL ? 'View on GitHub' : 'GitHub'}</span>
+                <ExternalLink className="h-3 w-3 shrink-0 opacity-75" aria-hidden="true" />
+              </a>
+            </section>
+            <button
+              type="button"
+              onClick={() => {
+                syncSubscription();
+                setPaywallOpen(true);
+              }}
+              className="inline-flex items-center gap-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-3.5 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-500/20 hover:border-amber-400/50 transition-colors cursor-pointer"
+            >
+              <span>₹49/month Creator Plan</span>
+            </button>
+          </div>
         </div>
       </footer>
 
@@ -1096,7 +1106,6 @@ export default function App() {
           setSubscription(next);
           setCaptionStyle((prev) => (prev === 'clean' ? 'bold_punchy' : prev));
         }}
-        onResetTrialDemo={handleResetTrial}
       />
     </div>
   );
