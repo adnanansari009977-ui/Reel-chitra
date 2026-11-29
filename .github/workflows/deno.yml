@@ -1,19 +1,4 @@
-name: Deno
+Fix all `no-window` and `no-window-prefix` lint issues (such as `window.setTimeout(...)` -> `setTimeout(...)` or `globalThis.setTimeout(...)` in `src/components/AutoCaptions.tsx` and across `src/`) so the codebase passes `deno lint` cleanly without breaking browser/mobile canvas or video export behavior:
 
-on:
-  push:
-    branches: ["main"]
-  pull_request:
-    branches: ["main"]
-
-permissions:
-  contents: read
-
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: denoland/setup-deno@v2
-      - run: deno lint
-
+1. Replace `window.` Prefixes on Standard Web APIs: Replace `window.setTimeout` (and other standard Web APIs called with `window.`) with direct calls like `setTimeout` or `globalThis.setTimeout` where appropriate.
+2. Clean Up Remaining Lint Rules: Resolve remaining lint warnings/errors across `src/` without altering caption styles, audio sync, 1–2 line caption wrapping, or `<canvas>` + `MediaRecorder` video export logic.
