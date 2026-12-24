@@ -702,12 +702,28 @@ export function findActiveCaptionCue(
 
   // Direct currentTime match: move immediately to the next cue as soon as end_time passes or next cue starts,
   // while keeping the final cue active until rawT reaches its end so captions never finish early.
-  for (let i = windows.length - 1; i >= 0; i--) {
+  let low = 0;
+  let high = windows.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (windows[mid].start <= t) low = mid + 1;
+    else high = mid;
+  }
+
+  const last = windows[windows.length - 1];
+  if (t >= last.start && rawT <= last.effectiveEnd) {
+    return {
+      cue: last.cue,
+      index: last.index,
+      startSeconds: last.start,
+      effectiveEndSeconds: last.effectiveEnd,
+    };
+  }
+
+  for (let i = low - 1; i >= 0; i--) {
     const w = windows[i];
-    const inWindow =
-      i === windows.length - 1
-        ? t >= w.start && rawT <= w.effectiveEnd
-        : t >= w.start && t < w.effectiveEnd;
+    if (w.effectiveEnd < t) break;
+    const inWindow = t >= w.start && t < w.effectiveEnd;
     if (inWindow) {
       return {
         cue: w.cue,
@@ -719,17 +735,21 @@ export function findActiveCaptionCue(
   }
 
   // Bridge micro-gaps (< 80ms) immediately into the upcoming cue so playback never stalls on a dead frame
-  for (let i = 0; i < windows.length - 1; i++) {
-    const cur = windows[i];
-    const next = windows[i + 1];
-    if (t >= cur.effectiveEnd && t < next.start && next.start - cur.effectiveEnd <= 0.08) {
-      return {
-        cue: next.cue,
-        index: next.index,
-        startSeconds: next.start,
-        effectiveEndSeconds: next.effectiveEnd,
-      };
-    }
+  const cur = windows[low - 1];
+  const next = windows[low];
+  if (
+    cur &&
+    next &&
+    t >= cur.effectiveEnd &&
+    t < next.start &&
+    next.start - cur.effectiveEnd <= 0.08
+  ) {
+    return {
+      cue: next.cue,
+      index: next.index,
+      startSeconds: next.start,
+      effectiveEndSeconds: next.effectiveEnd,
+    };
   }
 
   // When paused at 0s before speech begins, preview cue 0 so creator sees live styling immediately
@@ -980,12 +1000,31 @@ export function findActiveCaptionCueFast(
         : 0;
   const t = rawT + lead;
 
-  for (let i = windows.length - 1; i >= 0; i--) {
+  let low = 0;
+  let high = windows.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (windows[mid].start <= t) low = mid + 1;
+    else high = mid;
+  }
+
+  const last = windows[windows.length - 1];
+  if (t >= last.start && rawT <= last.effectiveEnd) {
+    return {
+      window: last,
+      match: {
+        cue: last.cue,
+        index: last.index,
+        startSeconds: last.start,
+        effectiveEndSeconds: last.effectiveEnd,
+      },
+    };
+  }
+
+  for (let i = low - 1; i >= 0; i--) {
     const w = windows[i];
-    const inWindow =
-      i === windows.length - 1
-        ? t >= w.start && rawT <= w.effectiveEnd
-        : t >= w.start && t < w.effectiveEnd;
+    if (w.effectiveEnd < t) break;
+    const inWindow = t >= w.start && t < w.effectiveEnd;
     if (inWindow) {
       return {
         window: w,
@@ -999,20 +1038,24 @@ export function findActiveCaptionCueFast(
     }
   }
 
-  for (let i = 0; i < windows.length - 1; i++) {
-    const cur = windows[i];
-    const next = windows[i + 1];
-    if (t >= cur.effectiveEnd && t < next.start && next.start - cur.effectiveEnd <= 0.08) {
-      return {
-        window: next,
-        match: {
-          cue: next.cue,
-          index: next.index,
-          startSeconds: next.start,
-          effectiveEndSeconds: next.effectiveEnd,
-        },
-      };
-    }
+  const cur = windows[low - 1];
+  const next = windows[low];
+  if (
+    cur &&
+    next &&
+    t >= cur.effectiveEnd &&
+    t < next.start &&
+    next.start - cur.effectiveEnd <= 0.08
+  ) {
+    return {
+      window: next,
+      match: {
+        cue: next.cue,
+        index: next.index,
+        startSeconds: next.start,
+        effectiveEndSeconds: next.effectiveEnd,
+      },
+    };
   }
 
   if (!isPlaying && rawT < 0.05) {
