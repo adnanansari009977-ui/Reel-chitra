@@ -762,17 +762,21 @@ export const AutoCaptions: React.FC<AutoCaptionsProps> = ({
     ],
   );
 
-  // Lightweight 50ms check while playing so Word Sync highlights exact spoken syllables smoothly (only commits state on word change)
+  // Track playback on animation frames for responsive caption and word highlighting.
   useEffect(() => {
     if (!isPlaying || showingGeneratedVideo) return;
-    const timerId = window.setInterval(() => {
-      if (document.hidden) return;
+    let rafId = 0;
+    const tick = () => {
       const v = videoRef.current;
-      if (v && !v.paused && !v.ended) {
+      if (!document.hidden && v && !v.paused && !v.ended) {
         syncFromVideoElement(v, false);
       }
-    }, 50);
-    return () => window.clearInterval(timerId);
+      if (v && !v.paused && !v.ended) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
   }, [isPlaying, showingGeneratedVideo, syncFromVideoElement]);
 
   // Refresh live caption overlay immediately whenever timed cues, style, or sync settings change
